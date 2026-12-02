@@ -36,6 +36,12 @@ Then open **http://localhost:3000** and sign in. In GitHub Codespaces, open the 
 
 **First sign-in:** if the browser you sign in on has data from the earlier browser-only version, it moves into your account automatically, photos included. Otherwise you start with five example clients. To clear those, use **Settings → Delete all data**.
 
+## Hosting (Netlify)
+
+The live app is hosted on Netlify and connected to this GitHub repo. **Every push to `main` goes live automatically** within a minute or two. [`netlify.toml`](netlify.toml) publishes only the app files (no build step is needed).
+
+To set it up again: Netlify → **Add new site → Import an existing project → GitHub → MY_WEB_APP → Deploy**. Then in Supabase, go to **Authentication → URL Configuration** and put the Netlify address in **Site URL** and **Redirect URLs**.
+
 ## Pages
 
 | Page | What it does |
