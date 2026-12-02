@@ -1,0 +1,12 @@
+{
+  "name": "pt-client-manager",
+  "version": "1.0.0",
+  "description": "Client manager for personal trainers. Stores data in the browser.",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

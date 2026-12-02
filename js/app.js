@@ -1,0 +1,1049 @@
+// ---------------------------------------------------------------------------
+// PT Client Manager: UI, routing and interactions
+// ---------------------------------------------------------------------------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = v => (v === '' || v == null || isNaN(+v) ? null : +v);
+const unit = () => Store.settings.unit || 'kg';
+const STORAGE_FULL = 'Browser storage is full. Delete some photos or export a backup in Settings.';
+
+// UI state that isn't saved
+const ui = {
+  clientTab: 'workouts',
+  lastClientId: null,
+  metric: 'weight',
+  scheduleDay: today(),
+  photoSel: [],
+  openWorkouts: new Set(),
+  search: '',
+  navigated: false,
+};
+
+// ---------- Formatting helpers ----------
+const toDate = iso => new Date(iso + 'T12:00:00');
+const fmtDay = iso => toDate(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const fmtLong = iso => toDate(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtShort = iso => toDate(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: '2-digit' });
+function relDay(iso) {
+  const diff = Math.round((toDate(iso) - toDate(today())) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === -1) return 'Yesterday';
+  if (diff === 1) return 'Tomorrow';
+  return diff < 0 ? `${-diff} days ago` : `In ${diff} days`;
+}
+const initials = name => name.trim().split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase() || '?';
+const fmtNum = n => Math.round(n).toLocaleString();
+const dayKey = iso => DAYS[(toDate(iso).getDay() + 6) % 7];
+function weekStart(iso = today()) { const d = toDate(iso); return addDays(iso, -((d.getDay() + 6) % 7)); }
+const volume = w => w.exercises.reduce((s, e) => s + (+e.sets || 0) * (+e.reps || 0) * (+e.weight || 0), 0);
+
+function avatar(c, cls = '') {
+  if (c.photo) return `<div class="avatar ${cls}"><img src="${c.photo}" alt=""></div>`;
+  return `<div class="avatar ${cls}" style="background:linear-gradient(135deg,hsl(${c.hue},70%,50%),hsl(${c.hue + 40},70%,30%))">${esc(initials(c.name))}</div>`;
+}
+const empty = (ic, title, text) => `<div class="empty">${icon(ic)}<b>${title}</b>${text}</div>`;
+
+// ---------- Data queries ----------
+const sessionsOn = iso => Store.sessions.filter(s => s.date === iso && Store.client(s.clientId)).sort((a, b) => a.time.localeCompare(b.time));
+function workoutsThisWeek() {
+  const start = weekStart(), end = addDays(start, 6);
+  const out = [];
+  Store.clients.forEach(c => c.workouts.forEach(w => { if (w.date >= start && w.date <= end) out.push({ ...w, client: c }); }));
+  return out;
+}
+function nextSession(clientId) {
+  const t = today();
+  return Store.sessions.filter(s => s.clientId === clientId && s.date >= t && !s.done).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
+}
+const sortedProgress = c => [...c.progress].sort((a, b) => a.date.localeCompare(b.date));
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+function route() {
+  const [page = 'home', id] = location.hash.replace(/^#\/?/, '').split('/');
+  return { page: page || 'home', id };
+}
+
+function render({ scroll = true, quiet = false } = {}) {
+  const { page, id } = route();
+  const view = $('#view');
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : page)));
+
+  let html;
+  switch (page) {
+    case 'clients': html = pageClients(); break;
+    case 'client': {
+      const c = Store.client(id);
+      if (!c) { location.hash = '#/clients'; return; }
+      if (ui.lastClientId !== id) { ui.lastClientId = id; ui.clientTab = 'workouts'; ui.photoSel = []; ui.openWorkouts.clear(); }
+      html = pageClient(c);
+      break;
+    }
+    case 'schedule': html = pageSchedule(); break;
+    case 'settings': html = pageSettings(); break;
+    default: html = pageHome();
+  }
+
+  view.classList.toggle('quiet', quiet);
+  if (!quiet) { view.classList.remove('view'); void view.offsetWidth; view.classList.add('view'); }
+  view.innerHTML = html;
+  hydrateIcons(view);
+  if (scroll) window.scrollTo({ top: 0 });
+  afterRender(view);
+}
+const refresh = () => render({ scroll: false, quiet: true });
+
+function afterRender(root) {
+  // Count-up numbers
+  $$('[data-count]', root).forEach(el => {
+    const target = +el.dataset.count, dur = 900, t0 = performance.now();
+    const step = t => {
+      const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmtNum(target * e);
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  // Progress bars
+  requestAnimationFrame(() => $$('.bar > i[data-w]', root).forEach(b => (b.style.width = b.dataset.w)));
+  // Tabs + chart
+  moveTabIndicator();
+  drawChart();
+}
+
+window.addEventListener('hashchange', () => { ui.navigated = true; closeSheet(); render(); });
+
+// ---------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------
+function pageHome() {
+  const t = today();
+  const todays = sessionsOn(t);
+  const remaining = todays.filter(s => !s.done);
+  const next = remaining[0];
+  const week = workoutsThisWeek();
+  const vol = week.reduce((s, w) => s + volume(w), 0);
+  const h = new Date().getHours();
+  const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const recent = Store.clients.flatMap(c => c.workouts.map(w => ({ ...w, client: c })))
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+
+  const stat = (ic, value, label, i) =>
+    `<div class="card stat" style="--i:${i}"><div class="stat-icon">${icon(ic)}</div><div class="value" data-count="${value}">0</div><div class="label">${label}</div></div>`;
+
+  return `
+  <section class="hero">
+    <div class="eyebrow">${fmtLong(t)}</div>
+    <h1>${greet},<br><span class="accent">${esc(Store.settings.trainerName || 'Coach')}</span></h1>
+    <p>${todays.length
+      ? `You have <b>${todays.length}</b> session${todays.length > 1 ? 's' : ''} today${remaining.length < todays.length ? `, ${remaining.length} still to go` : ''}. Let's get to work.`
+      : 'No sessions booked today. A good day to plan programmes and check in with clients.'}</p>
+    ${next ? `<div class="next"><span class="dot"></span>Next up: ${esc(Store.client(next.clientId).name)} at ${next.time}</div>` : ''}
+  </section>
+
+  <div class="quick">
+    <button class="btn btn-primary" data-action="add-client">${icon('plus')}Add client</button>
+    <button class="btn btn-secondary" data-action="log-workout">${icon('dumbbell')}Log workout</button>
+  </div>
+
+  <div class="section-title">This week</div>
+  <div class="grid grid-4 stagger">
+    ${stat('users', Store.clients.length, 'Active clients', 0)}
+    ${stat('dumbbell', week.length, 'Workouts this week', 1)}
+    ${stat('calendar', todays.length, 'Sessions today', 2)}
+    ${stat('bolt', vol, `Volume lifted (${unit()})`, 3)}
+  </div>
+
+  <div class="grid grid-md-2" style="gap:0 24px">
+    <div>
+      <div class="section-title">Today's sessions <a href="#/schedule">Schedule</a></div>
+      <div class="list stagger">
+        ${todays.length ? todays.map((s, i) => sessionRow(s, i)).join('')
+          : empty('calendar', 'Nothing booked today', `<div style="margin-top:12px"><button class="btn btn-secondary btn-sm" data-action="add-session">${icon('plus')}Book a session</button></div>`)}
+      </div>
+    </div>
+    <div>
+      <div class="section-title">Recent workouts</div>
+      <div class="list stagger">
+        ${recent.length ? recent.map((w, i) => `
+          <a class="row" href="#/client/${w.client.id}" style="--i:${i}">
+            ${avatar(w.client, 'sm')}
+            <div class="grow"><div class="title">${esc(w.name)}</div><div class="sub">${esc(w.client.name)} · ${relDay(w.date)}</div></div>
+            <span class="chip">${w.exercises.length} ex</span>
+          </a>`).join('') : empty('dumbbell', 'No workouts yet', 'Logged workouts will show up here.')}
+      </div>
+    </div>
+  </div>`;
+}
+
+function sessionRow(s, i = 0, withDelete = false) {
+  const c = Store.client(s.clientId);
+  return `
+  <div class="row ${s.done ? 'done' : ''}" data-action="open-client" data-id="${c.id}" style="--i:${i}">
+    <div class="time-pill">${esc(s.time)}</div>
+    ${avatar(c, 'sm')}
+    <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${esc(s.type || 'Session')} · ${s.duration || 60} min</div></div>
+    ${withDelete ? `<button class="icon-btn plain" data-action="delete-session" data-id="${s.id}" aria-label="Delete session">${icon('trash')}</button>` : ''}
+    <button class="check ${s.done ? 'on' : ''}" data-action="toggle-session" data-id="${s.id}" aria-label="Mark done">${icon('check')}</button>
+  </div>`;
+}
+
+function pageClients() {
+  return `
+  <div class="page-head">
+    <div><div class="eyebrow">${Store.clients.length} client${Store.clients.length === 1 ? '' : 's'}</div><h1 class="page-title">Clients</h1></div>
+    <button class="btn btn-primary btn-sm" data-action="add-client">${icon('plus')}Add</button>
+  </div>
+  <div class="search">${icon('search')}<input class="input" id="clientSearch" type="search" placeholder="Search clients or goals" value="${esc(ui.search)}" autocomplete="off"></div>
+  <div class="grid grid-md-2 stagger" id="clientList">${clientListHTML()}</div>`;
+}
+
+function clientListHTML() {
+  const q = ui.search.trim().toLowerCase();
+  const list = Store.clients
+    .filter(c => !q || c.name.toLowerCase().includes(q) || (c.goal || '').toLowerCase().includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (!Store.clients.length) return empty('users', 'No clients yet', 'Tap “Add” to create your first client.');
+  if (!list.length) return empty('search', 'No matches', `Nothing found for “${esc(ui.search)}”.`);
+  return list.map((c, i) => {
+    const ns = nextSession(c.id);
+    const last = [...c.workouts].sort((a, b) => b.date.localeCompare(a.date))[0];
+    return `
+    <a class="row client-card" href="#/client/${c.id}" style="--i:${i}">
+      ${avatar(c)}
+      <div class="grow">
+        <div class="title">${esc(c.name)}</div>
+        <div class="goal">${icon('target')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.goal || 'No goal set')}</span></div>
+        <div class="meta">
+          ${ns ? `<span class="chip accent">${icon('clock')}${relDay(ns.date) === 'Today' ? 'Today' : fmtDay(ns.date)} ${ns.time}</span>` : ''}
+          ${last ? `<span class="chip">Last: ${relDay(last.date)}</span>` : '<span class="chip">No workouts yet</span>'}
+        </div>
+      </div>
+      <span class="chev">${icon('chevron')}</span>
+    </a>`;
+  }).join('');
+}
+
+// ---------- Client profile ----------
+const TABS = [
+  ['workouts', 'Workouts'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'],
+];
+
+function pageClient(c) {
+  const prog = sortedProgress(c).filter(p => p.weight != null);
+  const cur = prog[prog.length - 1], first = prog[0];
+  const change = cur && first ? cur.weight - first.weight : null;
+  const ns = nextSession(c.id);
+  return `
+  <div class="profile-top">
+    <button class="icon-btn" data-action="back" aria-label="Back">${icon('back')}</button>
+    <button class="icon-btn" data-action="edit-client" data-id="${c.id}" aria-label="Edit client">${icon('edit')}</button>
+  </div>
+  <div class="profile-head">
+    ${avatar(c, 'xl')}
+    <div style="min-width:0">
+      <h1>${esc(c.name)}</h1>
+      <div class="goal">${icon('target')}${esc(c.goal || 'No goal set')}</div>
+      ${c.phone ? `<a class="chip" style="margin-top:8px" href="tel:${esc(c.phone)}">${icon('phone')}${esc(c.phone)}</a>` : ''}
+    </div>
+  </div>
+  <div class="profile-stats">
+    <div class="card"><div class="value">${cur ? `${cur.weight}<small class="muted" style="font-size:13px"> ${unit()}</small>` : '–'}</div>
+      <div class="label">${change != null && prog.length > 1 ? `<span class="pos">${change > 0 ? '+' : ''}${change.toFixed(1)}</span> since start` : 'Weight'}</div></div>
+    <div class="card"><div class="value">${c.workouts.length}</div><div class="label">Workouts</div></div>
+    <div class="card"><div class="value" style="font-size:17px;line-height:1.6">${ns ? `${relDay(ns.date) === 'Today' ? 'Today' : fmtDay(ns.date).split(',')[0]}` : '–'}</div><div class="label">${ns ? `Next session ${ns.time}` : 'No session booked'}</div></div>
+  </div>
+  <div class="tabs"><div class="tabs-inner" id="tabs">
+    <span class="tab-indicator"></span>
+    ${TABS.map(([k, l]) => `<button class="tab ${ui.clientTab === k ? 'active' : ''}" data-action="tab" data-tab="${k}">${l}</button>`).join('')}
+  </div></div>
+  <div id="tabPanel" class="tab-panel">${tabHTML(c)}</div>`;
+}
+
+function tabHTML(c) {
+  switch (ui.clientTab) {
+    case 'progress': return progressTab(c);
+    case 'photos': return photosTab(c);
+    case 'meals': return mealsTab(c);
+    case 'gym': return gymTab(c);
+    default: return workoutsTab(c);
+  }
+}
+
+function moveTabIndicator() {
+  const tabs = $('#tabs'); if (!tabs) return;
+  const active = $('.tab.active', tabs), ind = $('.tab-indicator', tabs);
+  if (!active) return;
+  ind.style.left = active.offsetLeft + 'px';
+  ind.style.width = active.offsetWidth + 'px';
+  const target = active.offsetLeft - (tabs.clientWidth - active.offsetWidth) / 2;
+  tabs.scrollTo({ left: target, behavior: 'smooth' });
+}
+
+function switchTab(tab) {
+  ui.clientTab = tab;
+  const c = Store.client(route().id);
+  $('#view').classList.remove('quiet');
+  $$('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  moveTabIndicator();
+  const panel = $('#tabPanel');
+  panel.style.animation = 'none'; void panel.offsetWidth; panel.style.animation = '';
+  panel.innerHTML = tabHTML(c);
+  hydrateIcons(panel);
+  afterRender(panel);
+}
+
+function refreshTab() {
+  const c = Store.client(route().id);
+  const panel = $('#tabPanel');
+  if (!c || !panel) return refresh();
+  panel.innerHTML = tabHTML(c);
+  $('#view').classList.add('quiet');
+  afterRender(panel);
+}
+
+// --- Workouts tab
+function workoutsTab(c) {
+  const list = [...c.workouts].sort((a, b) => b.date.localeCompare(a.date));
+  return `
+  <button class="btn btn-primary btn-block" data-action="log-workout" data-id="${c.id}">${icon('plus')}Log workout</button>
+  <div class="section-title">History <span class="muted small">${list.length} logged</span></div>
+  <div class="list stagger">
+    ${list.length ? list.map((w, i) => {
+      const d = toDate(w.date), open = ui.openWorkouts.has(w.id);
+      return `
+      <div class="card workout ${open ? 'open' : ''}" style="--i:${Math.min(i, 8)}">
+        <div class="workout-head" data-action="toggle-workout" data-id="${w.id}">
+          <div class="workout-date"><b>${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { month: 'short' })}</span></div>
+          <div class="grow" style="flex:1;min-width:0">
+            <div class="title" style="font-weight:800">${esc(w.name)}</div>
+            <div class="sub muted small">${w.exercises.length} exercises · ${fmtNum(volume(w))} ${unit()} volume · ${relDay(w.date)}</div>
+          </div>
+          <span class="toggle">${icon('down')}</span>
+        </div>
+        <div class="workout-body"><div>
+          <table class="ex-table">
+            <thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Weight</th></tr></thead>
+            <tbody>${w.exercises.map(e => `<tr><td>${esc(e.name)}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody>
+          </table>
+          <div class="workout-foot">
+            <span class="muted small">${w.notes ? esc(w.notes) : fmtLong(w.date)}</span>
+            <span style="display:flex">
+              <button class="icon-btn plain" style="color:var(--muted)" data-action="repeat-workout" data-id="${w.id}" aria-label="Repeat workout" title="Log again">${icon('refresh')}</button>
+              <button class="icon-btn plain" data-action="delete-workout" data-id="${w.id}" aria-label="Delete workout">${icon('trash')}</button>
+            </span>
+          </div>
+        </div></div>
+      </div>`;
+    }).join('') : empty('dumbbell', 'No workouts logged', 'Log the first session to start tracking.')}
+  </div>`;
+}
+
+// --- Progress tab
+function metricUnit(m) { return m.unitKey === 'weight' ? unit() : m.unit; }
+function progressTab(c) {
+  const m = MEASUREMENTS.find(x => x.key === ui.metric) || MEASUREMENTS[0];
+  const pts = sortedProgress(c).filter(p => p[m.key] != null && p[m.key] !== '');
+  const first = pts[0], last = pts[pts.length - 1];
+  const diff = first && last ? last[m.key] - first[m.key] : 0;
+  const rows = sortedProgress(c).reverse();
+  return `
+  <button class="btn btn-primary btn-block" data-action="add-checkin" data-id="${c.id}">${icon('plus')}Add check-in</button>
+  <div class="section-title">Trends</div>
+  <div class="metric-chips">
+    ${MEASUREMENTS.map(x => `<button class="${x.key === m.key ? 'active' : ''}" data-action="metric" data-metric="${x.key}">${x.label}</button>`).join('')}
+  </div>
+  <div class="card chart-card">
+    ${pts.length ? `
+    <div class="chart-summary">
+      <div><b>${last[m.key]}</b><span>Current (${metricUnit(m)})</span></div>
+      <div><b>${first[m.key]}</b><span>Start</span></div>
+      <div><b class="${diff ? 'pos' : ''}">${diff > 0 ? '+' : ''}${diff.toFixed(1)}</b><span>Change</span></div>
+    </div>` : ''}
+    <div class="chart-wrap" id="chart"></div>
+  </div>
+  <div class="section-title">Check-ins <span class="muted small">${rows.length}</span></div>
+  ${rows.length ? `
+  <div class="card" style="padding:6px 10px">
+    <div class="table-scroll"><table class="history-table">
+      <thead><tr><th>Date</th>${MEASUREMENTS.map(x => `<th>${x.label}</th>`).join('')}<th></th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td>${fmtShort(r.date)}</td>${MEASUREMENTS.map(x => `<td>${r[x.key] ?? '–'}</td>`).join('')}
+        <td><button class="icon-btn plain" style="width:32px;height:32px" data-action="delete-checkin" data-id="${r.id}" aria-label="Delete check-in">${icon('trash')}</button></td></tr>`).join('')}</tbody>
+    </table></div>
+  </div>` : empty('trend', 'No check-ins yet', 'Add weight and measurements to see progress charts.')}`;
+}
+
+function drawChart() {
+  const el = $('#chart'); if (!el) return;
+  const c = Store.client(route().id); if (!c) return;
+  const m = MEASUREMENTS.find(x => x.key === ui.metric) || MEASUREMENTS[0];
+  const pts = sortedProgress(c).filter(p => p[m.key] != null && p[m.key] !== '').map(p => ({ date: p.date, value: +p[m.key] }));
+  renderLineChart(el, pts, { unit: metricUnit(m) });
+}
+let resizeTimer;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawChart(); moveTabIndicator(); }, 150); });
+
+// --- Photos tab
+function photosTab(c) {
+  const list = [...c.photos].sort((a, b) => b.date.localeCompare(a.date));
+  ui.photoSel = ui.photoSel.filter(id => c.photos.some(p => p.id === id));
+  const sel = ui.photoSel;
+  return `
+  <button class="btn btn-primary btn-block" data-action="add-photo" data-id="${c.id}">${icon('camera')}Upload progress photo</button>
+  <div class="section-title">Gallery <span class="muted small">${list.length ? 'Tap two photos to compare' : ''}</span></div>
+  ${list.length ? `
+  <div class="photo-grid stagger">
+    ${list.map((p, i) => {
+      const n = sel.indexOf(p.id) + 1;
+      return `<button class="photo ${n ? 'selected' : ''}" data-action="select-photo" data-id="${p.id}" style="--i:${Math.min(i, 8)}">
+        <img src="${p.src}" alt="Progress photo ${fmtShort(p.date)}" loading="lazy">
+        <span class="sel">${n || ''}</span>
+        <span class="cap">${fmtShort(p.date)}${p.note ? `<br><span style="font-weight:500;opacity:.75">${esc(p.note)}</span>` : ''}</span>
+      </button>`;
+    }).join('')}
+  </div>
+  ${sel.length ? `
+  <div class="compare-bar card" style="display:flex;gap:10px;align-items:center;padding:10px">
+    ${sel.length === 2
+      ? `<button class="btn btn-primary" style="flex:1" data-action="compare-photos">${icon('compare')}Compare side by side</button>`
+      : `<span class="muted small" style="flex:1;padding-left:6px">Select one more photo to compare</span>
+         <button class="btn btn-danger btn-sm" data-action="delete-photo" data-id="${sel[0]}">${icon('trash')}Delete</button>`}
+    <button class="icon-btn" data-action="clear-photo-sel" aria-label="Clear selection">${icon('x')}</button>
+  </div>` : ''}` : empty('image', 'No photos yet', 'Upload progress pictures to compare them over time.')}`;
+}
+
+// --- Meals tab
+function mealsTab(c) {
+  const meals = [...c.mealPlan].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const kcal = meals.reduce((s, m) => s + (+m.calories || 0), 0);
+  const prot = meals.reduce((s, m) => s + (+m.protein || 0), 0);
+  const pct = (v, t) => (t ? Math.min(100, (v / t) * 100) : 0) + '%';
+  return `
+  <div class="macro-card">
+    <div class="card macro">
+      <div class="label">${icon('flame')}Calories</div>
+      <div class="top"><b>${fmtNum(kcal)}</b><span>/ ${fmtNum(c.calorieTarget || 0)} kcal</span></div>
+      <div class="bar"><i data-w="${pct(kcal, c.calorieTarget)}"></i></div>
+    </div>
+    <div class="card macro">
+      <div class="label">${icon('bolt')}Protein</div>
+      <div class="top"><b>${fmtNum(prot)} g</b><span>/ ${fmtNum(c.proteinTarget || 0)} g</span></div>
+      <div class="bar"><i data-w="${pct(prot, c.proteinTarget)}"></i></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:10px">
+    <button class="btn btn-primary" style="flex:1" data-action="add-meal" data-id="${c.id}">${icon('plus')}Add meal</button>
+    <button class="btn btn-secondary" data-action="edit-targets" data-id="${c.id}">${icon('target')}Targets</button>
+  </div>
+  <div class="section-title">Daily plan <span class="muted small">${meals.length} meals</span></div>
+  <div class="list stagger">
+    ${meals.length ? meals.map((m, i) => `
+      <div class="row meal" data-action="edit-meal" data-id="${m.id}" style="--i:${i}">
+        <div class="time">${esc(m.time || '')}</div>
+        <div class="grow">
+          <div class="title">${esc(m.name)}</div>
+          <div class="foods">${esc(m.foods || '')}</div>
+          <span class="chip">${icon('flame')}${m.calories || 0} kcal</span> <span class="chip accent">${m.protein || 0} g protein</span>
+        </div>
+        <button class="icon-btn plain" data-action="delete-meal" data-id="${m.id}" aria-label="Delete meal">${icon('trash')}</button>
+      </div>`).join('') : empty('meal', 'No meals planned', 'Add meals to build a daily plan.')}
+  </div>`;
+}
+
+// --- Gym plan tab
+function gymTab(c) {
+  const tk = dayKey(today());
+  return `
+  <p class="muted" style="margin:0 0 14px">Weekly programme. Tap a day to edit it.</p>
+  <div class="week stagger">
+    ${DAYS.map((d, i) => {
+      const p = c.gymPlan[d] || { focus: 'Rest', notes: '' };
+      const rest = !p.focus || /^rest$/i.test(p.focus);
+      return `<div class="card day-card ${rest ? 'rest' : ''} ${d === tk ? 'today' : ''}" data-action="edit-day" data-day="${d}" style="--i:${i}">
+        <div class="day-name">${d}${d === tk ? '<div style="font-size:10px">Today</div>' : ''}</div>
+        <div style="flex:1;min-width:0"><div class="focus">${esc(p.focus || 'Rest')}</div>${p.notes ? `<div class="notes">${esc(p.notes)}</div>` : ''}</div>
+      </div>`;
+    }).join('')}
+  </div>`;
+}
+
+// ---------- Schedule ----------
+function pageSchedule() {
+  const t = today();
+  const start = addDays(weekStart(t), 0);
+  const days = Array.from({ length: 21 }, (_, i) => addDays(start, i));
+  const sel = ui.scheduleDay;
+  const list = sessionsOn(sel);
+  return `
+  <div class="page-head">
+    <div><div class="eyebrow">${list.length} session${list.length === 1 ? '' : 's'} · ${relDay(sel)}</div><h1 class="page-title">Schedule</h1></div>
+    <button class="btn btn-primary btn-sm" data-action="add-session">${icon('plus')}Book</button>
+  </div>
+  <div class="day-strip" id="dayStrip">
+    ${days.map(d => {
+      const dt = toDate(d);
+      return `<button class="day-pill ${d === sel ? 'active' : ''} ${sessionsOn(d).length ? 'has' : ''}" data-action="pick-day" data-day="${d}">
+        <span>${d === t ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'short' })}</span><b>${dt.getDate()}</b><i></i></button>`;
+    }).join('')}
+  </div>
+  <div class="section-title" style="margin-top:6px">${fmtLong(sel)}</div>
+  <div class="list stagger">
+    ${list.length ? list.map((s, i) => sessionRow(s, i, true)).join('') : empty('calendar', 'No sessions', `<div style="margin-top:12px"><button class="btn btn-secondary btn-sm" data-action="add-session" data-day="${sel}">${icon('plus')}Book a session</button></div>`)}
+  </div>`;
+}
+
+// ---------- Settings ----------
+function pageSettings() {
+  const s = Store.settings;
+  const bytes = new Blob([localStorage.getItem(STORAGE_KEY) || '']).size;
+  return `
+  <div class="page-head"><div><div class="eyebrow">Preferences</div><h1 class="page-title">Settings</h1></div></div>
+  <div class="settings-group">
+    <div class="card">
+      <div class="field" style="margin:0"><label for="trainerName">Your name (shown on the home screen)</label>
+        <input id="trainerName" value="${esc(s.trainerName)}" placeholder="Coach"></div>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Weight unit</div><div class="sub">Used for lifts and body weight</div></div>
+      <div class="seg">${['kg', 'lb'].map(u => `<button class="${s.unit === u ? 'active' : ''}" data-action="set-unit" data-unit="${u}">${u}</button>`).join('')}</div>
+    </div>
+  </div>
+  <div class="section-title">Your data</div>
+  <div class="settings-group">
+    <div class="card setting">
+      <div class="grow"><div class="title">Storage used</div><div class="sub">${(bytes / 1024 / 1024).toFixed(2)} MB of about 5 MB. Data is saved only in this browser on this device.</div></div>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Export backup</div><div class="sub">Download all clients, workouts and photos as a file</div></div>
+      <button class="btn btn-secondary btn-sm" data-action="export">${icon('download')}Export</button>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Import backup</div><div class="sub">Restore from an exported file (replaces current data)</div></div>
+      <label class="btn btn-secondary btn-sm">${icon('upload')}Import<input type="file" accept="application/json,.json" id="importFile" hidden></label>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Reset to example data</div><div class="sub">Replace everything with the demo clients</div></div>
+      <button class="btn btn-secondary btn-sm" data-action="reset-demo">${icon('refresh')}Reset</button>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Delete all data</div><div class="sub">Start fresh with no clients</div></div>
+      <button class="btn btn-danger btn-sm" data-action="clear-all">${icon('trash')}Delete</button>
+    </div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Bottom sheet & toast
+// ---------------------------------------------------------------------------
+let sheetSubmit = null;
+function openSheet({ title, html, onSubmit, wide = false }) {
+  $('#sheetTitle').textContent = title;
+  const body = $('#sheetBody');
+  body.innerHTML = html;
+  body.scrollTop = 0;
+  hydrateIcons(body);
+  sheetSubmit = onSubmit || null;
+  $('#sheet').classList.toggle('wide', wide);
+  $('#sheet').classList.add('open');
+  $('#sheetBackdrop').classList.add('open');
+  document.body.style.overflow = 'hidden';
+  if (matchMedia('(min-width: 900px)').matches) setTimeout(() => $('#sheetBody input:not([type=hidden]):not([type=file]), #sheetBody select')?.focus(), 200);
+}
+function closeSheet() {
+  $('#sheet').classList.remove('open');
+  $('#sheetBackdrop').classList.remove('open');
+  document.body.style.overflow = '';
+  sheetSubmit = null;
+}
+$('#sheetBackdrop').addEventListener('click', closeSheet);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+$('#sheetBody').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!sheetSubmit) return;
+  const form = e.target;
+  const data = Object.fromEntries(new FormData(form));
+  if (sheetSubmit(data, form) !== false) closeSheet();
+});
+
+let toastTimer;
+function toast(msg, error = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('error', error);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), error ? 4200 : 2200);
+}
+
+function confirmSheet(title, message, label, onYes) {
+  openSheet({
+    title,
+    html: `<form><p class="muted" style="margin:0 0 18px">${message}</p>
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-action="close-sheet">Cancel</button>
+      <button class="btn btn-danger" type="submit" style="background:var(--danger);color:#fff">${label}</button></div></form>`,
+    onSubmit: () => { onYes(); },
+  });
+}
+
+/** Save a change. Shows an error and returns false if storage is full. */
+function save(mutate, msg) {
+  const ok = Store.commit(mutate);
+  if (!ok) { toast(STORAGE_FULL, true); return false; }
+  if (msg) toast(msg);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Image helpers (resize before saving so browser storage lasts longer)
+// ---------------------------------------------------------------------------
+function readImage(file, maxSize = 900, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Could not read that image'));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+document.addEventListener('change', async e => {
+  const input = e.target;
+  if (input.matches('input[type=file][data-image]')) {
+    const file = input.files[0]; if (!file) return;
+    const drop = input.closest('.photo-drop');
+    try {
+      const data = await readImage(file, +input.dataset.image || 900);
+      drop.querySelector('input[type=hidden]').value = data;
+      drop.querySelector('.preview').innerHTML = `<img src="${data}" alt="">`;
+    } catch { toast('Could not read that image. Try a JPG or PNG.', true); }
+  }
+  if (input.id === 'importFile') importBackup(input.files[0]);
+});
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'clientSearch') {
+    ui.search = e.target.value;
+    const list = $('#clientList');
+    list.innerHTML = clientListHTML();
+  }
+  if (e.target.id === 'trainerName') {
+    Store.settings.trainerName = e.target.value; Store.save();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Forms
+// ---------------------------------------------------------------------------
+const clientOptions = sel => Store.clients.slice().sort((a, b) => a.name.localeCompare(b.name))
+  .map(c => `<option value="${c.id}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+
+function clientForm(c) {
+  const editing = !!c;
+  c = c || {};
+  openSheet({
+    title: editing ? 'Edit client' : 'New client',
+    html: `<form>
+      <label class="photo-drop" style="min-height:120px">
+        <span class="preview">${c.photo ? `<img src="${c.photo}" alt="" style="max-height:120px">` : `${icon('camera')}<span>Add profile photo (optional)</span>`}</span>
+        <input type="file" accept="image/*" data-image="320"><input type="hidden" name="photo" value="${c.photo || ''}">
+      </label>
+      <div class="field"><label>Full name *</label><input name="name" required value="${esc(c.name)}" placeholder="e.g. Alex Morgan" autocomplete="off"></div>
+      <div class="field"><label>Goal</label><input name="goal" value="${esc(c.goal)}" placeholder="e.g. Lose 5 kg, first pull-up"></div>
+      <div class="field-row">
+        <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(c.phone)}"></div>
+        <div class="field"><label>Start date</label><input name="startDate" type="date" value="${c.startDate || today()}"></div>
+      </div>
+      <div class="field"><label>Email</label><input name="email" type="email" value="${esc(c.email)}"></div>
+      <div class="field"><label>Notes (injuries, preferences…)</label><textarea name="notes">${esc(c.notes)}</textarea></div>
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-client" data-id="${c.id}">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${editing ? 'Save changes' : 'Add client'}</button>
+      </div></form>`,
+    onSubmit: d => {
+      const data = { name: d.name.trim(), goal: d.goal.trim(), phone: d.phone.trim(), email: d.email.trim(), startDate: d.startDate, notes: d.notes.trim(), photo: d.photo || null };
+      if (editing) {
+        if (!save(() => Object.assign(Store.client(c.id), data), 'Client updated')) return false;
+        refresh();
+      } else {
+        const nc = Store.newClient(data);
+        if (!save(s => s.clients.push(nc), `${nc.name} added`)) return false;
+        location.hash = `#/client/${nc.id}`;
+      }
+    },
+  });
+}
+
+const COMMON_EXERCISES = ['Back squat', 'Front squat', 'Goblet squat', 'Deadlift', 'Romanian deadlift', 'Hip thrust', 'Leg press', 'Walking lunges', 'Bulgarian split squat', 'Leg curl', 'Leg extension', 'Calf raises', 'Bench press', 'Incline dumbbell press', 'Overhead press', 'Push-ups', 'Tricep dips', 'Tricep pushdown', 'Pull-ups', 'Lat pulldown', 'Barbell row', 'Seated row', 'Face pulls', 'Bicep curls', 'Hammer curls', 'Lateral raises', 'Plank (secs)', 'Kettlebell swings', 'Farmer carry'];
+
+function exerciseRow(e = {}) {
+  return `<div class="exercise-row">
+    <input class="input" name="ex_name" list="exerciseList" placeholder="Exercise" value="${esc(e.name)}" autocomplete="off">
+    <input class="input" name="ex_sets" type="number" inputmode="numeric" min="0" placeholder="3" value="${e.sets ?? ''}">
+    <input class="input" name="ex_reps" type="number" inputmode="numeric" min="0" placeholder="10" value="${e.reps ?? ''}">
+    <input class="input" name="ex_weight" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${e.weight ?? ''}">
+    <button type="button" class="icon-btn plain" style="width:36px;height:36px" data-action="remove-exercise" aria-label="Remove exercise">${icon('x')}</button>
+  </div>`;
+}
+
+function workoutForm(clientId, prefill) {
+  const c = clientId && Store.client(clientId);
+  if (!Store.clients.length) { toast('Add a client first'); return clientForm(); }
+  const planned = c && c.gymPlan[dayKey(today())];
+  const name = prefill?.name || (planned && !/^rest$/i.test(planned.focus) ? planned.focus : '');
+  const exs = prefill?.exercises?.length ? prefill.exercises : [{}, {}, {}];
+  const names = new Set(COMMON_EXERCISES);
+  Store.clients.forEach(cl => cl.workouts.forEach(w => w.exercises.forEach(e => names.add(e.name))));
+  openSheet({
+    title: 'Log workout',
+    wide: true,
+    html: `<form>
+      <datalist id="exerciseList">${[...names].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      ${c ? `<input type="hidden" name="clientId" value="${c.id}">` : `<div class="field"><label>Client</label><select name="clientId" required>${clientOptions()}</select></div>`}
+      <div class="field-row">
+        <div class="field"><label>Workout name</label><input name="name" value="${esc(name)}" placeholder="e.g. Legs" required></div>
+        <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" required></div>
+      </div>
+      <div class="chips-pick">${['Legs', 'Upper body', 'Push', 'Pull', 'Full body', 'Core', 'Cardio'].map(f => `<button type="button" data-action="pick-name" data-val="${f}">${f}</button>`).join('')}</div>
+      <div class="exercise-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span>${unit()}</span><span></span></div>
+      <div id="exerciseRows">${exs.map(exerciseRow).join('')}</div>
+      <button type="button" class="btn btn-secondary btn-block btn-sm" data-action="add-exercise" style="margin:4px 0 16px">${icon('plus')}Add exercise</button>
+      <div class="field"><label>Notes</label><input name="notes" placeholder="How did it go?"></div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save workout</button></div>
+    </form>`,
+    onSubmit: (d, form) => {
+      const fd = new FormData(form);
+      const [n, s, r, w] = ['ex_name', 'ex_sets', 'ex_reps', 'ex_weight'].map(k => fd.getAll(k));
+      const exercises = n.map((name, i) => ({ name: name.trim(), sets: num(s[i]) ?? 0, reps: num(r[i]) ?? 0, weight: num(w[i]) ?? 0 })).filter(e => e.name);
+      if (!exercises.length) { toast('Add at least one exercise', true); return false; }
+      const workout = { id: uid(), date: d.date, name: d.name.trim(), notes: d.notes.trim(), exercises };
+      if (!save(() => Store.client(d.clientId).workouts.push(workout), 'Workout logged 💪')) return false;
+      ui.openWorkouts.add(workout.id);
+      if (route().page === 'client' && route().id === d.clientId) { ui.clientTab = 'workouts'; refresh(); }
+      else if (route().page === 'client') location.hash = `#/client/${d.clientId}`;
+      else refresh();
+    },
+  });
+}
+
+function checkinForm(c) {
+  const last = sortedProgress(c).pop() || {};
+  openSheet({
+    title: 'New check-in',
+    html: `<form>
+      <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" required></div>
+      <div class="field-row">
+        ${MEASUREMENTS.map(m => `<div class="field"><label>${m.label} (${metricUnit(m)})</label>
+          <input name="${m.key}" type="number" step="0.1" min="0" inputmode="decimal" placeholder="${last[m.key] ?? ''}"></div>`).join('')}
+      </div>
+      <p class="muted small" style="margin-top:-4px">Fill in whatever you measured. Grey numbers show the last check-in.</p>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save check-in</button></div>
+    </form>`,
+    onSubmit: d => {
+      const entry = { id: uid(), date: d.date };
+      let any = false;
+      MEASUREMENTS.forEach(m => { const v = num(d[m.key]); entry[m.key] = v; if (v != null) any = true; });
+      if (!any) { toast('Enter at least one measurement', true); return false; }
+      if (!save(() => Store.client(c.id).progress.push(entry), 'Check-in saved')) return false;
+      refresh();
+    },
+  });
+}
+
+function photoForm(c) {
+  openSheet({
+    title: 'Progress photo',
+    html: `<form>
+      <label class="photo-drop" style="min-height:200px">
+        <span class="preview">${icon('camera')}<span style="display:block;margin-top:6px">Tap to take or choose a photo</span></span>
+        <input type="file" accept="image/*" data-image="1000"><input type="hidden" name="src">
+      </label>
+      <div class="field-row">
+        <div class="field"><label>Date taken</label><input name="date" type="date" value="${today()}" required></div>
+        <div class="field"><label>Note</label><input name="note" placeholder="e.g. Week 6, front"></div>
+      </div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('upload')}Save photo</button></div>
+    </form>`,
+    onSubmit: d => {
+      if (!d.src) { toast('Choose a photo first', true); return false; }
+      if (!save(() => Store.client(c.id).photos.push({ id: uid(), date: d.date, src: d.src, note: d.note.trim() }), 'Photo saved')) return false;
+      refresh();
+    },
+  });
+}
+
+function compareSheet(c) {
+  const [a, b] = ui.photoSel.map(id => c.photos.find(p => p.id === id)).sort((x, y) => x.date.localeCompare(y.date));
+  const days = Math.round((toDate(b.date) - toDate(a.date)) / 86400000);
+  const fig = (p, label) => `<figure><img src="${p.src}" alt=""><figcaption>${label}<span>${fmtLong(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span></figcaption></figure>`;
+  openSheet({
+    title: 'Compare',
+    wide: true,
+    html: `<div class="compare">${fig(a, 'Before')}${fig(b, 'After')}</div>
+      <div class="compare-gap"><span class="chip accent">${icon('clock')}${days} days apart${days >= 14 ? ` (${Math.round(days / 7)} weeks)` : ''}</span></div>
+      <div style="height:12px"></div>`,
+  });
+}
+
+function mealForm(c, meal) {
+  const m = meal || {};
+  openSheet({
+    title: meal ? 'Edit meal' : 'Add meal',
+    html: `<form>
+      <div class="field-row">
+        <div class="field"><label>Meal</label><input name="name" value="${esc(m.name)}" placeholder="e.g. Breakfast" required list="mealNames"></div>
+        <div class="field"><label>Time</label><input name="time" type="time" value="${m.time || '08:00'}"></div>
+      </div>
+      <datalist id="mealNames">${['Breakfast', 'Snack', 'Lunch', 'Pre-workout', 'Post-workout', 'Dinner', 'Before bed'].map(x => `<option value="${x}">`).join('')}</datalist>
+      <div class="field"><label>Foods</label><textarea name="foods" placeholder="e.g. 3 eggs, toast, spinach">${esc(m.foods)}</textarea></div>
+      <div class="field-row">
+        <div class="field"><label>Calories (kcal)</label><input name="calories" type="number" min="0" inputmode="numeric" value="${m.calories ?? ''}" required></div>
+        <div class="field"><label>Protein (g)</label><input name="protein" type="number" min="0" inputmode="numeric" value="${m.protein ?? ''}" required></div>
+      </div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}${meal ? 'Save' : 'Add meal'}</button></div>
+    </form>`,
+    onSubmit: d => {
+      const data = { name: d.name.trim(), time: d.time, foods: d.foods.trim(), calories: num(d.calories) || 0, protein: num(d.protein) || 0 };
+      const ok = save(() => {
+        const cl = Store.client(c.id);
+        if (meal) Object.assign(cl.mealPlan.find(x => x.id === meal.id), data);
+        else cl.mealPlan.push({ id: uid(), ...data });
+      }, meal ? 'Meal updated' : 'Meal added');
+      if (!ok) return false;
+      refresh();
+    },
+  });
+}
+
+function targetsForm(c) {
+  openSheet({
+    title: 'Daily targets',
+    html: `<form>
+      <div class="field-row">
+        <div class="field"><label>Calories (kcal)</label><input name="calorieTarget" type="number" min="0" value="${c.calorieTarget || ''}"></div>
+        <div class="field"><label>Protein (g)</label><input name="proteinTarget" type="number" min="0" value="${c.proteinTarget || ''}"></div>
+      </div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">Save targets</button></div>
+    </form>`,
+    onSubmit: d => {
+      if (!save(() => Object.assign(Store.client(c.id), { calorieTarget: num(d.calorieTarget) || 0, proteinTarget: num(d.proteinTarget) || 0 }), 'Targets updated')) return false;
+      refresh();
+    },
+  });
+}
+
+function dayForm(c, day) {
+  const p = c.gymPlan[day] || {};
+  openSheet({
+    title: DAY_NAMES[day],
+    html: `<form>
+      <div class="chips-pick">${['Legs', 'Upper body', 'Push', 'Pull', 'Full body', 'Core', 'Cardio', 'Rest'].map(f => `<button type="button" data-action="pick-name" data-val="${f}" data-field="focus">${f}</button>`).join('')}</div>
+      <div class="field"><label>Focus</label><input name="focus" value="${esc(p.focus || '')}" placeholder="e.g. Legs" required></div>
+      <div class="field"><label>Exercises / notes</label><textarea name="notes" placeholder="e.g. Squat 4×8, RDL 3×10…">${esc(p.notes || '')}</textarea></div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save day</button></div>
+    </form>`,
+    onSubmit: d => {
+      if (!save(() => { Store.client(c.id).gymPlan[day] = { focus: d.focus.trim(), notes: d.notes.trim() }; }, `${DAY_NAMES[day]} updated`)) return false;
+      refresh();
+    },
+  });
+}
+
+function sessionForm(date, clientId) {
+  if (!Store.clients.length) { toast('Add a client first'); return clientForm(); }
+  openSheet({
+    title: 'Book session',
+    html: `<form>
+      <div class="field"><label>Client</label><select name="clientId" required>${clientOptions(clientId)}</select></div>
+      <div class="field-row">
+        <div class="field"><label>Date</label><input name="date" type="date" value="${date || today()}" required></div>
+        <div class="field"><label>Time</label><input name="time" type="time" value="09:00" required></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>Session type</label><input name="type" placeholder="e.g. Legs" value="PT session"></div>
+        <div class="field"><label>Length (mins)</label><input name="duration" type="number" min="15" step="15" value="60"></div>
+      </div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('calendar')}Book session</button></div>
+    </form>`,
+    onSubmit: d => {
+      const s = { id: uid(), clientId: d.clientId, date: d.date, time: d.time, type: d.type.trim(), duration: num(d.duration) || 60, done: false };
+      if (!save(st => st.sessions.push(s), 'Session booked')) return false;
+      ui.scheduleDay = d.date;
+      refresh();
+    },
+  });
+}
+
+function quickAdd() {
+  const clientId = route().page === 'client' ? route().id : null;
+  const opt = (action, ic, title, sub) => `<button class="row" style="width:100%;text-align:left" data-action="${action}" ${clientId ? `data-id="${clientId}"` : ''}>
+    <div class="stat-icon" style="width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent)">${icon(ic)}</div>
+    <div class="grow"><div class="title">${title}</div><div class="sub">${sub}</div></div><span class="chev">${icon('chevron')}</span></button>`;
+  openSheet({
+    title: 'Quick add',
+    html: `<div class="list stagger" style="padding-bottom:8px">
+      ${opt('log-workout', 'dumbbell', 'Log workout', 'Exercises, sets, reps & weight')}
+      ${opt('add-session', 'calendar', 'Book session', 'Add to your schedule')}
+      ${opt('add-client', 'users', 'Add client', 'Create a new client profile')}
+      ${clientId ? opt('add-checkin', 'scale', 'Add check-in', 'Weight & measurements') : ''}
+      ${clientId ? opt('add-photo', 'camera', 'Progress photo', 'Upload a new picture') : ''}
+    </div>`,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Backup
+// ---------------------------------------------------------------------------
+function exportBackup() {
+  const blob = new Blob([JSON.stringify(Store.state, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `pt-clients-backup-${today()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Backup downloaded');
+}
+function importBackup(file) {
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const data = JSON.parse(r.result);
+      if (!Array.isArray(data.clients) || !Array.isArray(data.sessions)) throw new Error('bad file');
+      data.settings = { trainerName: 'Coach', unit: 'kg', ...(data.settings || {}) };
+      const prev = Store.state;
+      Store.state = data;
+      if (!Store.save()) { Store.state = prev; return toast(STORAGE_FULL, true); }
+      toast('Backup restored');
+      refresh();
+    } catch { toast('That file is not a valid backup', true); }
+  };
+  r.readAsText(file);
+}
+
+// ---------------------------------------------------------------------------
+// Click actions (event delegation)
+// ---------------------------------------------------------------------------
+const currentClient = () => Store.client(route().id);
+const actions = {
+  'close-sheet': closeSheet,
+  'quick-add': quickAdd,
+  back: () => (ui.navigated ? history.back() : (location.hash = '#/clients')),
+  'open-client': el => (location.hash = `#/client/${el.dataset.id}`),
+  'add-client': () => clientForm(),
+  'edit-client': el => clientForm(Store.client(el.dataset.id)),
+  'delete-client': el => {
+    const c = Store.client(el.dataset.id);
+    confirmSheet('Delete client?', `This permanently removes <b>${esc(c.name)}</b> and all their workouts, progress, photos and sessions.`, 'Delete client', () => {
+      save(s => { s.clients = s.clients.filter(x => x.id !== c.id); s.sessions = s.sessions.filter(x => x.clientId !== c.id); }, `${c.name} deleted`);
+      location.hash = '#/clients';
+    });
+  },
+  'log-workout': el => workoutForm(el.dataset.id || (route().page === 'client' ? route().id : null)),
+  'repeat-workout': el => {
+    const w = currentClient().workouts.find(x => x.id === el.dataset.id);
+    workoutForm(currentClient().id, w);
+  },
+  'add-exercise': () => {
+    const rows = $('#exerciseRows');
+    rows.insertAdjacentHTML('beforeend', exerciseRow());
+    hydrateIcons(rows);
+    rows.lastElementChild.querySelector('input').focus();
+  },
+  'remove-exercise': el => {
+    const row = el.closest('.exercise-row');
+    if ($$('.exercise-row').length > 1) row.remove(); else row.querySelectorAll('input').forEach(i => (i.value = ''));
+  },
+  'pick-name': el => { const input = el.closest('form').querySelector(`[name="${el.dataset.field || 'name'}"]`); input.value = el.dataset.val; },
+  'toggle-workout': el => {
+    const card = el.closest('.workout');
+    card.classList.toggle('open');
+    card.classList.contains('open') ? ui.openWorkouts.add(el.dataset.id) : ui.openWorkouts.delete(el.dataset.id);
+  },
+  'delete-workout': el => confirmSheet('Delete workout?', 'This workout will be removed from the history.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.workouts = c.workouts.filter(w => w.id !== el.dataset.id); }, 'Workout deleted');
+    refresh();
+  }),
+  tab: el => switchTab(el.dataset.tab),
+  metric: el => { ui.metric = el.dataset.metric; refreshTab(); },
+  'add-checkin': el => checkinForm(Store.client(el.dataset.id || route().id)),
+  'delete-checkin': el => confirmSheet('Delete check-in?', 'These measurements will be removed.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.progress = c.progress.filter(p => p.id !== el.dataset.id); }, 'Check-in deleted');
+    refresh();
+  }),
+  'add-photo': el => photoForm(Store.client(el.dataset.id || route().id)),
+  'select-photo': el => {
+    const id = el.dataset.id, i = ui.photoSel.indexOf(id);
+    if (i >= 0) ui.photoSel.splice(i, 1);
+    else { ui.photoSel.push(id); if (ui.photoSel.length > 2) ui.photoSel.shift(); }
+    refreshTab();
+  },
+  'clear-photo-sel': () => { ui.photoSel = []; refreshTab(); },
+  'compare-photos': () => compareSheet(currentClient()),
+  'delete-photo': el => confirmSheet('Delete photo?', 'This progress photo will be permanently removed.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.photos = c.photos.filter(p => p.id !== el.dataset.id); }, 'Photo deleted');
+    ui.photoSel = [];
+    refresh();
+  }),
+  'add-meal': el => mealForm(Store.client(el.dataset.id)),
+  'edit-meal': el => { const c = currentClient(); mealForm(c, c.mealPlan.find(m => m.id === el.dataset.id)); },
+  'delete-meal': el => {
+    save(() => { const c = currentClient(); c.mealPlan = c.mealPlan.filter(m => m.id !== el.dataset.id); }, 'Meal removed');
+    refreshTab();
+  },
+  'edit-targets': el => targetsForm(Store.client(el.dataset.id)),
+  'edit-day': el => dayForm(currentClient(), el.dataset.day),
+  'add-session': el => sessionForm(el.dataset.day || (route().page === 'schedule' ? ui.scheduleDay : today()), el.dataset.id),
+  'toggle-session': el => {
+    const s = Store.sessions.find(x => x.id === el.dataset.id);
+    save(() => { s.done = !s.done; }, s.done ? null : 'Session complete ✓');
+    refresh();
+  },
+  'delete-session': el => confirmSheet('Cancel session?', 'This session will be removed from the schedule.', 'Remove', () => {
+    save(st => { st.sessions = st.sessions.filter(x => x.id !== el.dataset.id); }, 'Session removed');
+    refresh();
+  }),
+  'pick-day': el => {
+    ui.scheduleDay = el.dataset.day;
+    const strip = $('#dayStrip'), left = strip.scrollLeft;
+    refresh();
+    $('#dayStrip').scrollLeft = left;
+  },
+  'set-unit': el => { Store.settings.unit = el.dataset.unit; Store.save(); refresh(); },
+  export: exportBackup,
+  'reset-demo': () => confirmSheet('Reset to example data?', 'All your current data will be replaced with the demo clients. Export a backup first if you want to keep it.', 'Reset', () => {
+    Store.resetToExamples(); toast('Example data restored'); refresh();
+  }),
+  'clear-all': () => confirmSheet('Delete all data?', 'Every client, workout, photo and session will be permanently deleted from this browser.', 'Delete everything', () => {
+    Store.clearAll(); toast('All data deleted'); refresh();
+  }),
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const fn = actions[el.dataset.action];
+  if (!fn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  fn(el, e);
+});
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+Store.load();
+hydrateIcons(document);
+render();

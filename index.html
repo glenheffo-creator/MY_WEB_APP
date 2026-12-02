@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a0a0c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>PT Client Manager</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <nav class="nav" id="nav" aria-label="Main">
+      <div class="nav-brand"><span class="brand-mark"></span><span>PT<b>Clients</b></span></div>
+      <a href="#/home" class="nav-item" data-route="home"><span data-icon="home"></span><span>Home</span></a>
+      <a href="#/clients" class="nav-item" data-route="clients"><span data-icon="users"></span><span>Clients</span></a>
+      <button class="nav-fab" data-action="quick-add" aria-label="Quick add"><span data-icon="plus"></span></button>
+      <a href="#/schedule" class="nav-item" data-route="schedule"><span data-icon="calendar"></span><span>Schedule</span></a>
+      <a href="#/settings" class="nav-item" data-route="settings"><span data-icon="settings"></span><span>Settings</span></a>
+    </nav>
+    <main class="main"><div id="view" class="view"></div></main>
+  </div>
+
+  <div class="sheet-backdrop" id="sheetBackdrop"></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <h2 id="sheetTitle"></h2>
+      <button class="icon-btn" data-action="close-sheet" aria-label="Close"><span data-icon="x"></span></button>
+    </div>
+    <div class="sheet-body" id="sheetBody"></div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/icons.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
