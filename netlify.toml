@@ -1,0 +1,12 @@
+# Netlify settings: publishes only the app's files (not the server or setup scripts).
+[build]
+  command = "rm -rf dist && mkdir dist && cp -r index.html icon.svg manifest.webmanifest css js dist/"
+  publish = "dist"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "geolocation=(), microphone=()"
