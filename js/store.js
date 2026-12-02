@@ -1,8 +1,6 @@
 // ---------------------------------------------------------------------------
-// Data layer. Everything is saved in the browser (localStorage).
+// Data layer. Changes are saved to Supabase by cloud.js.
 // ---------------------------------------------------------------------------
-const STORAGE_KEY = 'pt-client-manager-v1';
-
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
 
 function isoDate(d = new Date()) {
@@ -245,36 +243,13 @@ function seedData() {
 const Store = {
   state: null,
 
-  load() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      this.state = raw ? JSON.parse(raw) : seedData();
-    } catch (e) {
-      console.warn('Could not read saved data, loading examples.', e);
-      this.state = seedData();
-    }
-    this.save();
-  },
-
-  /** Returns true if saved. Fails when browser storage is full (usually photos). */
-  save() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-      return true;
-    } catch (e) {
-      console.error(e);
-      return false;
-    }
-  },
-
-  /** Apply a change; if it cannot be saved, undo it and return false. */
+  /** Record a change. It is saved to the cloud in the background. */
   commit(mutate) {
-    const before = JSON.stringify(this.state);
     mutate(this.state);
-    if (this.save()) return true;
-    this.state = JSON.parse(before);
-    return false;
+    Cloud.schedule();
+    return true;
   },
+  save() { Cloud.schedule(); return true; },
 
   resetToExamples() { this.state = seedData(); this.save(); },
   clearAll() { this.state = { version: 1, settings: this.state.settings, clients: [], sessions: [] }; this.save(); },

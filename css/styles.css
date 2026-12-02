@@ -447,3 +447,38 @@ h1, h2, h3 { margin: 0; letter-spacing: -0.02em; }
 .exercise-row input::-webkit-outer-spin-button, .exercise-row input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .chip .i { width: 14px; height: 14px; }
 .macro .top { flex-wrap: wrap; gap: 2px 6px; }
+
+/* ---------- Sign-in ---------- */
+.auth { min-height: 100dvh; display: grid; place-items: center; padding: 24px 18px;
+  background: radial-gradient(90% 60% at 100% 0%, rgba(212,255,58,.14), transparent 60%), var(--bg); }
+.auth[hidden], body:not(.signed-out) .auth { display: none; }
+body.signed-out .app, body.signed-out .sync-badge { display: none; }
+.auth-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 28px; padding: 28px 22px; animation: viewIn .45s var(--ease) both; }
+.auth-card.center { text-align: center; }
+.auth-card h1 { font-size: 28px; font-weight: 900; margin-bottom: 6px; }
+.auth-card .muted { margin: 0 0 20px; }
+.auth-card .btn + .btn { margin-top: 8px; }
+.auth-card code { background: var(--surface-2); padding: 2px 6px; border-radius: 6px; color: var(--accent); }
+.auth-brand { display: flex; align-items: center; justify-content: inherit; gap: 10px; font-size: 20px; font-weight: 800; margin-bottom: 26px; }
+.auth-card.center .auth-brand { justify-content: center; }
+.auth-brand b { color: var(--accent); }
+.auth-error { background: rgba(255,92,99,.12); color: #ff9a9e; border-radius: 12px; padding: 11px 14px; margin-bottom: 16px; font-weight: 600; font-size: 14px; }
+.brand-mark { width: 30px; height: 30px; border-radius: 9px; background: var(--accent); box-shadow: 0 0 24px rgba(212,255,58,.4); display: inline-block; }
+.spinner { width: 42px; height: 42px; margin: 8px auto 18px; border-radius: 50%; border: 4px solid var(--surface-3); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Busy buttons */
+.btn.loading { pointer-events: none; opacity: .75; position: relative; color: transparent !important; }
+.btn.loading::after { content: ''; position: absolute; width: 22px; height: 22px; border-radius: 50%; border: 3px solid rgba(0,0,0,.25); border-top-color: var(--accent-ink); animation: spin .7s linear infinite; }
+.btn-secondary.loading::after, .btn-ghost.loading::after { border-color: var(--surface-3); border-top-color: var(--text); }
+
+/* Save status */
+.sync-badge { position: fixed; z-index: 80; top: max(12px, env(safe-area-inset-top)); right: 14px; padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 800;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); opacity: 0; transform: translateY(-8px); transition: opacity .25s, transform .3s var(--ease); pointer-events: none; }
+.sync-badge.show { opacity: 1; transform: none; }
+.sync-badge.saved { color: var(--accent); }
+.sync-badge.error { color: #fff; background: var(--danger); border-color: var(--danger); }
+
+/* Cloud photos fade in once loaded */
+img[data-path]:not([src]) { opacity: 0; }
+img[data-path] { animation: fadeIn .4s ease both; }

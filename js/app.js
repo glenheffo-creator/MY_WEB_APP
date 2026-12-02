@@ -6,7 +6,6 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => (v === '' || v == null || isNaN(+v) ? null : +v);
 const unit = () => Store.settings.unit || 'kg';
-const STORAGE_FULL = 'Browser storage is full. Delete some photos or export a backup in Settings.';
 
 // UI state that isn't saved
 const ui = {
@@ -39,7 +38,7 @@ function weekStart(iso = today()) { const d = toDate(iso); return addDays(iso, -
 const volume = w => w.exercises.reduce((s, e) => s + (+e.sets || 0) * (+e.reps || 0) * (+e.weight || 0), 0);
 
 function avatar(c, cls = '') {
-  if (c.photo) return `<div class="avatar ${cls}"><img src="${c.photo}" alt=""></div>`;
+  if (c.photo) return `<div class="avatar ${cls}"><img ${imgAttr(c.photo)} alt=""></div>`;
   return `<div class="avatar ${cls}" style="background:linear-gradient(135deg,hsl(${c.hue},70%,50%),hsl(${c.hue + 40},70%,30%))">${esc(initials(c.name))}</div>`;
 }
 const empty = (ic, title, text) => `<div class="empty">${icon(ic)}<b>${title}</b>${text}</div>`;
@@ -67,6 +66,7 @@ function route() {
 }
 
 function render({ scroll = true, quiet = false } = {}) {
+  if (!Store.state) return; // not signed in yet
   const { page, id } = route();
   const view = $('#view');
   $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : page)));
@@ -108,6 +108,8 @@ function afterRender(root) {
   });
   // Progress bars
   requestAnimationFrame(() => $$('.bar > i[data-w]', root).forEach(b => (b.style.width = b.dataset.w)));
+  // Photos stored in the cloud
+  Cloud.resolveImages(root);
   // Tabs + chart
   moveTabIndicator();
   drawChart();
@@ -398,7 +400,7 @@ function photosTab(c) {
     ${list.map((p, i) => {
       const n = sel.indexOf(p.id) + 1;
       return `<button class="photo ${n ? 'selected' : ''}" data-action="select-photo" data-id="${p.id}" style="--i:${Math.min(i, 8)}">
-        <img src="${p.src}" alt="Progress photo ${fmtShort(p.date)}" loading="lazy">
+        <img ${imgAttr(p.src)} alt="Progress photo ${fmtShort(p.date)}">
         <span class="sel">${n || ''}</span>
         <span class="cap">${fmtShort(p.date)}${p.note ? `<br><span style="font-weight:500;opacity:.75">${esc(p.note)}</span>` : ''}</span>
       </button>`;
@@ -497,7 +499,6 @@ function pageSchedule() {
 // ---------- Settings ----------
 function pageSettings() {
   const s = Store.settings;
-  const bytes = new Blob([localStorage.getItem(STORAGE_KEY) || '']).size;
   return `
   <div class="page-head"><div><div class="eyebrow">Preferences</div><h1 class="page-title">Settings</h1></div></div>
   <div class="settings-group">
@@ -513,10 +514,11 @@ function pageSettings() {
   <div class="section-title">Your data</div>
   <div class="settings-group">
     <div class="card setting">
-      <div class="grow"><div class="title">Storage used</div><div class="sub">${(bytes / 1024 / 1024).toFixed(2)} MB of about 5 MB. Data is saved only in this browser on this device.</div></div>
+      <div class="grow"><div class="title">Signed in</div><div class="sub">${esc(Cloud.user?.email || '')}. Your data is saved to your account and shared by every device you sign in on.</div></div>
+      <button class="btn btn-secondary btn-sm" data-action="sign-out">Sign out</button>
     </div>
     <div class="card setting">
-      <div class="grow"><div class="title">Export backup</div><div class="sub">Download all clients, workouts and photos as a file</div></div>
+      <div class="grow"><div class="title">Export backup</div><div class="sub">Download clients, workouts, plans and sessions as a file (photos stay in your account)</div></div>
       <button class="btn btn-secondary btn-sm" data-action="export">${icon('download')}Export</button>
     </div>
     <div class="card setting">
@@ -544,6 +546,7 @@ function openSheet({ title, html, onSubmit, wide = false }) {
   body.innerHTML = html;
   body.scrollTop = 0;
   hydrateIcons(body);
+  Cloud.resolveImages(body);
   sheetSubmit = onSubmit || null;
   $('#sheet').classList.toggle('wide', wide);
   $('#sheet').classList.add('open');
@@ -559,12 +562,24 @@ function closeSheet() {
 }
 $('#sheetBackdrop').addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
-$('#sheetBody').addEventListener('submit', e => {
+let sheetBusy = false;
+$('#sheetBody').addEventListener('submit', async e => {
   e.preventDefault();
-  if (!sheetSubmit) return;
-  const form = e.target;
+  if (!sheetSubmit || sheetBusy) return;
+  const form = e.target, handler = sheetSubmit;
+  const btn = form.querySelector('[type=submit]');
   const data = Object.fromEntries(new FormData(form));
-  if (sheetSubmit(data, form) !== false) closeSheet();
+  sheetBusy = true;
+  if (btn) { btn.disabled = true; btn.classList.add('loading'); }
+  try {
+    if ((await handler(data, form)) !== false && sheetSubmit === handler) closeSheet();
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'Something went wrong. Check your connection.', true);
+  } finally {
+    sheetBusy = false;
+    if (btn) { btn.disabled = false; btn.classList.remove('loading'); }
+  }
 });
 
 let toastTimer;
@@ -587,10 +602,9 @@ function confirmSheet(title, message, label, onYes) {
   });
 }
 
-/** Save a change. Shows an error and returns false if storage is full. */
+/** Record a change (saved to the cloud in the background) and show a message. */
 function save(mutate, msg) {
-  const ok = Store.commit(mutate);
-  if (!ok) { toast(STORAGE_FULL, true); return false; }
+  Store.commit(mutate);
   if (msg) toast(msg);
   return true;
 }
@@ -657,7 +671,7 @@ function clientForm(c) {
     title: editing ? 'Edit client' : 'New client',
     html: `<form>
       <label class="photo-drop" style="min-height:120px">
-        <span class="preview">${c.photo ? `<img src="${c.photo}" alt="" style="max-height:120px">` : `${icon('camera')}<span>Add profile photo (optional)</span>`}</span>
+        <span class="preview">${c.photo ? `<img ${imgAttr(c.photo)} alt="" style="max-height:120px">` : `${icon('camera')}<span>Add profile photo (optional)</span>`}</span>
         <input type="file" accept="image/*" data-image="320"><input type="hidden" name="photo" value="${c.photo || ''}">
       </label>
       <div class="field"><label>Full name *</label><input name="name" required value="${esc(c.name)}" placeholder="e.g. Alex Morgan" autocomplete="off"></div>
@@ -672,13 +686,15 @@ function clientForm(c) {
         ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-client" data-id="${c.id}">${icon('trash')}</button>` : ''}
         <button class="btn btn-primary" type="submit">${editing ? 'Save changes' : 'Add client'}</button>
       </div></form>`,
-    onSubmit: d => {
-      const data = { name: d.name.trim(), goal: d.goal.trim(), phone: d.phone.trim(), email: d.email.trim(), startDate: d.startDate, notes: d.notes.trim(), photo: d.photo || null };
+    onSubmit: async d => {
+      const id = editing ? c.id : uid();
+      const photo = await Cloud.uploadImage(d.photo || null, id, 'avatar-' + uid());
+      const data = { name: d.name.trim(), goal: d.goal.trim(), phone: d.phone.trim(), email: d.email.trim(), startDate: d.startDate, notes: d.notes.trim(), photo };
       if (editing) {
         if (!save(() => Object.assign(Store.client(c.id), data), 'Client updated')) return false;
         refresh();
       } else {
-        const nc = Store.newClient(data);
+        const nc = Store.newClient({ ...data, id });
         if (!save(s => s.clients.push(nc), `${nc.name} added`)) return false;
         location.hash = `#/client/${nc.id}`;
       }
@@ -776,9 +792,11 @@ function photoForm(c) {
       </div>
       <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('upload')}Save photo</button></div>
     </form>`,
-    onSubmit: d => {
+    onSubmit: async d => {
       if (!d.src) { toast('Choose a photo first', true); return false; }
-      if (!save(() => Store.client(c.id).photos.push({ id: uid(), date: d.date, src: d.src, note: d.note.trim() }), 'Photo saved')) return false;
+      const id = uid();
+      const src = await Cloud.uploadImage(d.src, c.id, id);
+      save(() => Store.client(c.id).photos.push({ id, date: d.date, src, note: d.note.trim() }), 'Photo saved');
       refresh();
     },
   });
@@ -787,7 +805,7 @@ function photoForm(c) {
 function compareSheet(c) {
   const [a, b] = ui.photoSel.map(id => c.photos.find(p => p.id === id)).sort((x, y) => x.date.localeCompare(y.date));
   const days = Math.round((toDate(b.date) - toDate(a.date)) / 86400000);
-  const fig = (p, label) => `<figure><img src="${p.src}" alt=""><figcaption>${label}<span>${fmtLong(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span></figcaption></figure>`;
+  const fig = (p, label) => `<figure><img ${imgAttr(p.src)} alt=""><figcaption>${label}<span>${fmtLong(p.date)}${p.note ? ' · ' + esc(p.note) : ''}</span></figcaption></figure>`;
   openSheet({
     title: 'Compare',
     wide: true,
@@ -923,9 +941,8 @@ function importBackup(file) {
       const data = JSON.parse(r.result);
       if (!Array.isArray(data.clients) || !Array.isArray(data.sessions)) throw new Error('bad file');
       data.settings = { trainerName: 'Coach', unit: 'kg', ...(data.settings || {}) };
-      const prev = Store.state;
       Store.state = data;
-      if (!Store.save()) { Store.state = prev; return toast(STORAGE_FULL, true); }
+      Store.save();
       toast('Backup restored');
       refresh();
     } catch { toast('That file is not a valid backup', true); }
@@ -1023,6 +1040,7 @@ const actions = {
   },
   'set-unit': el => { Store.settings.unit = el.dataset.unit; Store.save(); refresh(); },
   export: exportBackup,
+  'sign-out': () => Auth.signOut(),
   'reset-demo': () => confirmSheet('Reset to example data?', 'All your current data will be replaced with the demo clients. Export a backup first if you want to keep it.', 'Reset', () => {
     Store.resetToExamples(); toast('Example data restored'); refresh();
   }),
@@ -1044,6 +1062,5 @@ document.addEventListener('click', e => {
 // ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
-Store.load();
 hydrateIcons(document);
-render();
+Auth.boot();
