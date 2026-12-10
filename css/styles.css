@@ -482,3 +482,13 @@ body.signed-out .app, body.signed-out .sync-badge { display: none; }
 /* Cloud photos fade in once loaded */
 img[data-path]:not([src]) { opacity: 0; }
 img[data-path] { animation: fadeIn .4s ease both; }
+
+/* ---------- Packages & payments ---------- */
+.chip.danger { background: rgba(255, 92, 99, .12); color: var(--danger); }
+.chip.warn { background: rgba(255, 184, 77, .14); color: #ffb84d; }
+.neg { color: var(--danger); }
+.row-icon { width: 42px; height: 42px; border-radius: 13px; flex: none; display: grid; place-items: center; background: var(--surface-3); color: var(--muted); }
+.row-icon.paid { background: var(--accent-soft); color: var(--accent); }
+.row-icon .i { width: 20px; height: 20px; }
+.check-field { display: flex; align-items: center; gap: 10px; font-weight: 600; margin: 2px 0 16px; cursor: pointer; }
+.check-field input { width: 20px; height: 20px; accent-color: var(--accent); }

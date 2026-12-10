@@ -57,6 +57,33 @@ function nextSession(clientId) {
 }
 const sortedProgress = c => [...c.progress].sort((a, b) => a.date.localeCompare(b.date));
 
+// ---------- Packages & payments ----------
+const currency = () => Store.settings.currency || '£';
+function money(n) {
+  n = +n || 0;
+  const s = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 });
+  return `${n < 0 ? '-' : ''}${currency()}${s}`;
+}
+/** Sessions bought vs used, and money charged vs paid. Sessions ticked off from the first package date count as used. */
+function billing(c) {
+  const packs = c.packages || [], pays = c.payments || [];
+  const since = packs.map(p => p.date).sort()[0];
+  const used = since ? Store.sessions.filter(s => s.clientId === c.id && s.done && s.date >= since).length : 0;
+  const bought = packs.reduce((t, p) => t + (+p.sessions || 0), 0);
+  const charged = packs.reduce((t, p) => t + (+p.price || 0), 0);
+  const paid = pays.reduce((t, p) => t + (+p.amount || 0), 0);
+  return { active: packs.length > 0, bought, used, left: bought - used, charged, paid, owed: Math.round((charged - paid) * 100) / 100 };
+}
+function billingChips(c) {
+  const b = billing(c);
+  if (!b.active) return '';
+  let out = '';
+  if (b.left <= 0) out += `<span class="chip danger">${icon('ticket')}No sessions left</span>`;
+  else if (b.left <= 2) out += `<span class="chip warn">${icon('ticket')}${b.left} left</span>`;
+  if (b.owed > 0) out += `<span class="chip danger">${icon('wallet')}Owes ${money(b.owed)}</span>`;
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Router
 // ---------------------------------------------------------------------------
@@ -221,6 +248,7 @@ function clientListHTML() {
         <div class="meta">
           ${ns ? `<span class="chip accent">${icon('clock')}${relDay(ns.date) === 'Today' ? 'Today' : fmtDay(ns.date)} ${ns.time}</span>` : ''}
           ${last ? `<span class="chip">Last: ${relDay(last.date)}</span>` : '<span class="chip">No workouts yet</span>'}
+          ${billingChips(c)}
         </div>
       </div>
       <span class="chev">${icon('chevron')}</span>
@@ -230,7 +258,7 @@ function clientListHTML() {
 
 // ---------- Client profile ----------
 const TABS = [
-  ['workouts', 'Workouts'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'],
+  ['workouts', 'Workouts'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'], ['billing', 'Payments'],
 ];
 
 function pageClient(c) {
@@ -270,6 +298,7 @@ function tabHTML(c) {
     case 'photos': return photosTab(c);
     case 'meals': return mealsTab(c);
     case 'gym': return gymTab(c);
+    case 'billing': return billingTab(c);
     default: return workoutsTab(c);
   }
 }
@@ -471,6 +500,51 @@ function gymTab(c) {
   </div>`;
 }
 
+// --- Payments tab
+function billingTab(c) {
+  const b = billing(c);
+  const history = [
+    ...(c.packages || []).map(p => ({ ...p, kind: 'package' })),
+    ...(c.payments || []).map(p => ({ ...p, kind: 'payment' })),
+  ].sort((x, y) => y.date.localeCompare(x.date) || (x.kind === 'payment' ? -1 : 1));
+  const usedPct = b.bought ? Math.min(100, (b.used / b.bought) * 100) + '%' : '0%';
+  const paidPct = b.charged ? Math.min(100, (b.paid / b.charged) * 100) + '%' : '0%';
+  return `
+  <div class="macro-card">
+    <div class="card macro">
+      <div class="label">${icon('ticket')}Sessions left</div>
+      <div class="top"><b class="${b.active && b.left <= 0 ? 'neg' : ''}">${b.active ? b.left : '–'}</b><span>${b.active ? `${b.used} of ${b.bought} used` : 'No package yet'}</span></div>
+      <div class="bar"><i data-w="${usedPct}"></i></div>
+    </div>
+    <div class="card macro">
+      <div class="label">${icon('wallet')}${b.owed < 0 ? 'In credit' : 'Balance owed'}</div>
+      <div class="top"><b class="${b.owed > 0 ? 'neg' : ''}">${money(Math.abs(b.owed))}</b><span>${money(b.paid)} of ${money(b.charged)} paid</span></div>
+      <div class="bar"><i data-w="${paidPct}"></i></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:10px">
+    <button class="btn btn-primary" style="flex:1" data-action="add-package" data-id="${c.id}">${icon('plus')}Package</button>
+    <button class="btn btn-secondary" style="flex:1" data-action="add-payment" data-id="${c.id}">${icon('plus')}Payment</button>
+  </div>
+  <p class="muted small" style="margin:12px 2px 0">Each session you tick off on the schedule uses one session from their package.</p>
+  <div class="section-title">History <span class="muted small">${history.length} item${history.length === 1 ? '' : 's'}</span></div>
+  <div class="list stagger">
+    ${history.length ? history.map((h, i) => h.kind === 'package' ? `
+      <div class="row" style="--i:${Math.min(i, 8)}">
+        <div class="row-icon">${icon('ticket')}</div>
+        <div class="grow"><div class="title">${esc(h.name || 'Package')}</div><div class="sub">${fmtShort(h.date)} · ${h.sessions} session${h.sessions == 1 ? '' : 's'}</div></div>
+        <span class="chip">${money(h.price)}</span>
+        <button class="icon-btn plain" data-action="delete-package" data-id="${h.id}" aria-label="Delete package">${icon('trash')}</button>
+      </div>` : `
+      <div class="row" style="--i:${Math.min(i, 8)}">
+        <div class="row-icon paid">${icon('wallet')}</div>
+        <div class="grow"><div class="title">Payment received</div><div class="sub">${fmtShort(h.date)}${h.method ? ' · ' + esc(h.method) : ''}${h.note ? ' · ' + esc(h.note) : ''}</div></div>
+        <span class="chip accent">+${money(h.amount)}</span>
+        <button class="icon-btn plain" data-action="delete-payment" data-id="${h.id}" aria-label="Delete payment">${icon('trash')}</button>
+      </div>`).join('') : empty('wallet', 'No packages or payments yet', 'Sell a package to start tracking sessions and money owed.')}
+  </div>`;
+}
+
 // ---------- Schedule ----------
 function pageSchedule() {
   const t = today();
@@ -509,6 +583,10 @@ function pageSettings() {
     <div class="card setting">
       <div class="grow"><div class="title">Weight unit</div><div class="sub">Used for lifts and body weight</div></div>
       <div class="seg">${['kg', 'lb'].map(u => `<button class="${s.unit === u ? 'active' : ''}" data-action="set-unit" data-unit="${u}">${u}</button>`).join('')}</div>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Currency</div><div class="sub">Used for packages and payments</div></div>
+      <div class="seg">${['£', '$', '€'].map(u => `<button class="${currency() === u ? 'active' : ''}" data-action="set-currency" data-val="${u}">${u}</button>`).join('')}</div>
     </div>
   </div>
   <div class="section-title">Your data</div>
@@ -879,6 +957,58 @@ function dayForm(c, day) {
   });
 }
 
+const PACK_PRESETS = [['Single session', 1], ['5 sessions', 5], ['10 sessions', 10], ['20 sessions', 20]];
+function packageForm(c) {
+  const last = [...(c.packages || [])].sort((a, b) => b.date.localeCompare(a.date))[0];
+  openSheet({
+    title: 'Sell package',
+    html: `<form>
+      <p class="muted" style="margin:0 0 14px">For <b>${esc(c.name)}</b></p>
+      <div class="chips-pick">${PACK_PRESETS.map(([n, k]) => `<button type="button" data-action="pick-pack" data-name="${n}" data-sessions="${k}">${n}</button>`).join('')}</div>
+      <div class="field"><label>Package name</label><input name="name" value="${esc(last?.name || '10 sessions')}" required></div>
+      <div class="field-row">
+        <div class="field"><label>Sessions</label><input name="sessions" type="number" min="1" inputmode="numeric" value="${last?.sessions ?? 10}" required></div>
+        <div class="field"><label>Price (${esc(currency())})</label><input name="price" type="number" min="0" step="0.01" inputmode="decimal" value="${last?.price ?? ''}" required></div>
+      </div>
+      <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" required></div>
+      <label class="check-field"><input type="checkbox" name="paid" checked><span>Paid in full now</span></label>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Add package</button></div>
+    </form>`,
+    onSubmit: d => {
+      const pack = { id: uid(), name: d.name.trim(), sessions: num(d.sessions) || 1, price: num(d.price) || 0, date: d.date };
+      if (!save(() => {
+        const cl = Store.client(c.id);
+        (cl.packages ||= []).push(pack);
+        if (d.paid && pack.price > 0) (cl.payments ||= []).push({ id: uid(), amount: pack.price, date: d.date, method: '', note: pack.name });
+      }, `${pack.name} added`)) return false;
+      refresh();
+    },
+  });
+}
+
+function paymentForm(c) {
+  const owed = billing(c).owed;
+  openSheet({
+    title: 'Record payment',
+    html: `<form>
+      <p class="muted" style="margin:0 0 14px">From <b>${esc(c.name)}</b>${owed > 0 ? `. They owe <b>${money(owed)}</b>.` : ''}</p>
+      <div class="field-row">
+        <div class="field"><label>Amount (${esc(currency())})</label><input name="amount" type="number" min="0.01" step="0.01" inputmode="decimal" value="${owed > 0 ? owed : ''}" required></div>
+        <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" required></div>
+      </div>
+      <div class="field"><label>Method</label><select name="method">${['Card', 'Cash', 'Bank transfer', 'Other'].map(m => `<option>${m}</option>`).join('')}</select></div>
+      <div class="field"><label>Note</label><input name="note" placeholder="Optional"></div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save payment</button></div>
+    </form>`,
+    onSubmit: d => {
+      const amount = num(d.amount);
+      if (!amount || amount <= 0) { toast('Enter an amount', true); return false; }
+      if (!save(() => (Store.client(c.id).payments ||= []).push({ id: uid(), amount, date: d.date, method: d.method, note: d.note.trim() }), `Payment of ${money(amount)} saved`)) return false;
+      refresh();
+    },
+  });
+}
+
 function sessionForm(date, clientId) {
   if (!Store.clients.length) { toast('Add a client first'); return clientForm(); }
   openSheet({
@@ -917,6 +1047,7 @@ function quickAdd() {
       ${opt('add-client', 'users', 'Add client', 'Create a new client profile')}
       ${clientId ? opt('add-checkin', 'scale', 'Add check-in', 'Weight & measurements') : ''}
       ${clientId ? opt('add-photo', 'camera', 'Progress photo', 'Upload a new picture') : ''}
+      ${clientId ? opt('add-payment', 'wallet', 'Record payment', 'Money received from this client') : ''}
     </div>`,
   });
 }
@@ -1025,7 +1156,14 @@ const actions = {
   'add-session': el => sessionForm(el.dataset.day || (route().page === 'schedule' ? ui.scheduleDay : today()), el.dataset.id),
   'toggle-session': el => {
     const s = Store.sessions.find(x => x.id === el.dataset.id);
-    save(() => { s.done = !s.done; }, s.done ? null : 'Session complete ✓');
+    save(() => { s.done = !s.done; });
+    if (s.done) {
+      const c = Store.client(s.clientId), b = billing(c);
+      const first = c.name.split(' ')[0];
+      toast(!b.active ? 'Session complete ✓'
+        : b.left > 0 ? `Session complete ✓ ${first} has ${b.left} left`
+        : `Session complete ✓ ${first} has no sessions left`, b.active && b.left < 0);
+    }
     refresh();
   },
   'delete-session': el => confirmSheet('Cancel session?', 'This session will be removed from the schedule.', 'Remove', () => {
@@ -1038,6 +1176,23 @@ const actions = {
     refresh();
     $('#dayStrip').scrollLeft = left;
   },
+  'add-package': el => packageForm(Store.client(el.dataset.id)),
+  'add-payment': el => paymentForm(Store.client(el.dataset.id)),
+  'pick-pack': el => {
+    const f = el.closest('form').elements;
+    f.name.value = el.dataset.name;
+    f.sessions.value = el.dataset.sessions;
+    f.price.focus();
+  },
+  'delete-package': el => confirmSheet('Delete package?', 'The sessions and price of this package will be removed. Payments stay.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.packages = (c.packages || []).filter(p => p.id !== el.dataset.id); }, 'Package deleted');
+    refresh();
+  }),
+  'delete-payment': el => confirmSheet('Delete payment?', 'This payment will be removed from the history.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.payments = (c.payments || []).filter(p => p.id !== el.dataset.id); }, 'Payment deleted');
+    refresh();
+  }),
+  'set-currency': el => { Store.settings.currency = el.dataset.val; Store.save(); refresh(); },
   'set-unit': el => { Store.settings.unit = el.dataset.unit; Store.save(); refresh(); },
   export: exportBackup,
   'sign-out': () => Auth.signOut(),

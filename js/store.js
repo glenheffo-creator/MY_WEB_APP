@@ -214,6 +214,15 @@ function seedData() {
     },
   ];
 
+  // Example session packages and payments
+  const pack = (name, sessions, price, dayOffset) => ({ id: uid(), name, sessions, price, date: addDays(t, dayOffset) });
+  const pay = (amount, dayOffset, method = 'Card', note = '') => ({ id: uid(), amount, date: addDays(t, dayOffset), method, note });
+  Object.assign(clients[0], { packages: [pack('10 sessions', 10, 400, -21)], payments: [pay(400, -21)] });
+  Object.assign(clients[1], { packages: [pack('10 sessions', 10, 400, -30)], payments: [pay(200, -30, 'Bank transfer', 'First half')] });
+  Object.assign(clients[2], { packages: [pack('5 sessions', 5, 225, -14)], payments: [pay(225, -14, 'Cash')] });
+  Object.assign(clients[3], { packages: [pack('20 sessions', 20, 720, -60)], payments: [pay(720, -60, 'Bank transfer')] });
+  clients.forEach(x => { x.packages ||= []; x.payments ||= []; });
+
   const c = clients.map(x => x.id);
   const session = (clientId, dayOffset, time, type, done = false) => ({ id: uid(), clientId, date: addDays(t, dayOffset), time, duration: 60, type, done });
   const sessions = [
@@ -232,7 +241,7 @@ function seedData() {
 
   return {
     version: 1,
-    settings: { trainerName: 'Coach', unit: 'kg' },
+    settings: { trainerName: 'Coach', unit: 'kg', currency: '£' },
     clients,
     sessions,
   };
@@ -264,7 +273,7 @@ const Store = {
       id: uid(), name: '', goal: '', photo: null, hue: Math.floor(Math.random() * 360),
       phone: '', email: '', startDate: today(), notes: '',
       calorieTarget: 2200, proteinTarget: 140,
-      workouts: [], progress: [], photos: [], mealPlan: [],
+      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [],
       gymPlan: Object.fromEntries(DAYS.map(d => [d, { focus: 'Rest', notes: '' }])),
       ...data,
     };

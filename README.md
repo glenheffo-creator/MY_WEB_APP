@@ -47,10 +47,10 @@ To set it up again: Netlify → **Add new site → Import an existing project �
 | Page | What it does |
 |---|---|
 | Home | Welcome message, today's sessions (tick them off), weekly stats, quick "Add client" / "Log workout" buttons, recent workouts |
-| Clients | Searchable list with photo, name, goal, next session and last workout |
-| Client profile | Tabs: **Workouts** (log exercises, sets, reps, weight; history; repeat a past workout), **Progress** (weight, body fat and measurements with charts), **Photos** (upload, tap two to compare side by side), **Meal plan** (meals with calories and protein against daily targets), **Gym plan** (Mon–Sun programme) |
+| Clients | Searchable list with photo, name, goal, next session and last workout. Flags clients who owe money or are low on sessions |
+| Client profile | Tabs: **Workouts** (log exercises, sets, reps, weight; history; repeat a past workout), **Progress** (weight, body fat and measurements with charts), **Photos** (upload, tap two to compare side by side), **Meal plan** (meals with calories and protein against daily targets), **Gym plan** (Mon–Sun programme), **Payments** (sell session packages, record payments, see sessions left and money owed) |
 | Schedule | Book sessions and see them by day |
-| Settings | Your name, kg/lb, account and sign out, export/import a backup, reset or delete data |
+| Settings | Your name, kg/lb, currency (£/$/€), account and sign out, export/import a backup, reset or delete data |
 
 ## Good to know
 
