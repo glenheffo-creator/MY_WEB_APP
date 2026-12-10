@@ -179,6 +179,21 @@ function downloadFile(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+// ---------- Habits ----------
+const HABIT_PRESETS = [['Drink 2 L water', '2 litres'], ['10k steps', '10,000 steps'], ['8 hours sleep', '8 h'], ['Hit protein target', ''],
+  ['Stretch 10 minutes', '10 min'], ['Eat 5 portions of veg', '5 portions'], ['No alcohol', ''], ['Walk 30 minutes', '30 min']];
+/** Streaks and completion for one habit. Today not ticked yet does not break the streak. */
+function habitStats(h) {
+  const done = new Set(h.done || []), t = today();
+  let cur = 0, d = done.has(t) ? t : addDays(t, -1);
+  while (done.has(d)) { cur++; d = addDays(d, -1); }
+  let best = 0, run = 0, prev = null;
+  [...done].sort().forEach(x => { run = prev && addDays(prev, 1) === x ? run + 1 : 1; best = Math.max(best, run); prev = x; });
+  let hits = 0;
+  for (let i = 0; i < 30; i++) if (done.has(addDays(t, -i))) hits++;
+  return { cur, best, pct: Math.round((hits / 30) * 100), today: done.has(t) };
+}
+
 // ---------- Packages & payments ----------
 const currency = () => Store.settings.currency || '£';
 function money(n) {
@@ -414,7 +429,7 @@ function clientListHTML() {
 
 // ---------- Client profile ----------
 const TABS = [
-  ['workouts', 'Workouts'], ['checkins', 'Check-ins'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'], ['billing', 'Payments'],
+  ['workouts', 'Workouts'], ['checkins', 'Check-ins'], ['habits', 'Habits'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'], ['billing', 'Payments'],
 ];
 
 function pageClient(c) {
@@ -456,6 +471,7 @@ function tabHTML(c) {
     case 'gym': return gymTab(c);
     case 'billing': return billingTab(c);
     case 'checkins': return checkinsTab(c);
+    case 'habits': return habitsTab(c);
     default: return workoutsTab(c);
   }
 }
@@ -724,6 +740,39 @@ function checkinsTab(c) {
         ${ci.coachNotes ? `<div class="ci-note coach"><b>Coach notes</b>${esc(ci.coachNotes)}</div>` : ''}
       </div>`;
     }).join('') : empty('smile', 'No weekly check-ins yet', 'Check in once a week to spot problems early and keep clients on track.')}
+  </div>`;
+}
+
+// --- Habits tab
+function habitsTab(c) {
+  const habits = c.habits || [];
+  const t = today();
+  const days = Array.from({ length: 7 }, (_, i) => addDays(t, i - 6));
+  const doneToday = habits.filter(h => (h.done || []).includes(t)).length;
+  return `
+  ${habits.length ? `
+  <div class="card habit-summary">
+    <div class="ring" style="--p:${habits.length ? (doneToday / habits.length) * 100 : 0}"><span>${doneToday}/${habits.length}</span></div>
+    <div class="grow"><div class="title">${doneToday === habits.length ? 'All habits done today 🎉' : 'Today'}</div>
+      <div class="sub">Tap a day to tick it off. Tap a habit's name to edit it.</div></div>
+  </div>` : ''}
+  <button class="btn btn-primary btn-block" data-action="add-habit" data-id="${c.id}" style="margin:12px 0 4px">${icon('plus')}Add habit</button>
+  <div class="list stagger" style="margin-top:14px">
+    ${habits.length ? habits.map((h, i) => {
+      const st = habitStats(h), done = new Set(h.done || []);
+      return `
+      <div class="card habit" style="--i:${Math.min(i, 8)}">
+        <div class="habit-head">
+          <button class="habit-name" data-action="edit-habit" data-id="${h.id}"><b>${esc(h.name)}</b>${h.target ? `<span>${esc(h.target)}</span>` : ''}</button>
+          <span class="streak ${st.cur ? 'on' : ''}" title="Current streak">${icon('flame')}${st.cur}</span>
+        </div>
+        <div class="habit-days">
+          ${days.map(d => `<button class="hday ${done.has(d) ? 'on' : ''} ${d === t ? 'today' : ''}" data-action="toggle-habit" data-id="${h.id}" data-day="${d}" aria-label="${esc(h.name)} on ${fmtDay(d)}${done.has(d) ? ', done' : ''}">
+            <span>${d === t ? 'Today' : toDate(d).toLocaleDateString(undefined, { weekday: 'narrow' })}</span><i>${icon('check')}</i></button>`).join('')}
+        </div>
+        <div class="habit-foot"><span>Best streak <b>${st.best} day${st.best === 1 ? '' : 's'}</b></span><span>Last 30 days <b class="score ${st.pct >= 80 ? 'good' : st.pct >= 50 ? 'ok' : 'low'}">${st.pct}%</b></span></div>
+      </div>`;
+    }).join('') : empty('flame', 'No habits yet', 'Small daily habits (water, steps, sleep) add up. Add one to start a streak.')}
   </div>`;
 }
 
@@ -1264,6 +1313,33 @@ function weeklyForm(c, ci) {
   });
 }
 
+function habitForm(c, h) {
+  const editing = !!h;
+  h = h || { name: '', target: '' };
+  const used = new Set((c.habits || []).map(x => exKey(x.name)));
+  openSheet({
+    title: editing ? 'Edit habit' : 'Add habit',
+    html: `<form>
+      ${editing ? '' : `<div class="chips-pick">${HABIT_PRESETS.filter(([n]) => !used.has(exKey(n))).map(([n, tg]) => `<button type="button" data-action="pick-habit" data-name="${esc(n)}" data-target="${esc(tg)}">${esc(n)}</button>`).join('')}</div>`}
+      <div class="field"><label>Habit</label><input name="name" value="${esc(h.name)}" placeholder="e.g. Drink 2 L water" required></div>
+      <div class="field"><label>Target (optional)</label><input name="target" value="${esc(h.target)}" placeholder="e.g. 2 litres"></div>
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-habit" data-id="${h.id}" aria-label="Delete habit">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Save habit' : 'Add habit'}</button>
+      </div>
+    </form>`,
+    onSubmit: d => {
+      const data = { name: d.name.trim(), target: d.target.trim() };
+      save(() => {
+        const cl = Store.client(c.id);
+        if (editing) Object.assign(cl.habits.find(x => x.id === h.id), data);
+        else (cl.habits ||= []).push({ id: uid(), ...data, done: [] });
+      }, editing ? 'Habit saved' : `${data.name} added`);
+      refresh();
+    },
+  });
+}
+
 function photoForm(c) {
   openSheet({
     title: 'Progress photo',
@@ -1565,6 +1641,7 @@ function quickAdd() {
       ${opt('go-library', 'book', 'Templates & exercises', 'Your workout library')}
       ${clientId ? opt('add-weekly', 'smile', 'Weekly check-in', 'Energy, sleep, mood & wins') : ''}
       ${clientId ? opt('add-checkin', 'scale', 'Add measurements', 'Weight, body fat & sizes') : ''}
+      ${clientId ? opt('add-habit', 'flame', 'Add habit', 'A daily habit to track') : ''}
       ${clientId ? opt('add-photo', 'camera', 'Progress photo', 'Upload a new picture') : ''}
       ${clientId ? opt('add-payment', 'wallet', 'Record payment', 'Money received from this client') : ''}
     </div>`,
@@ -1655,6 +1732,21 @@ const actions = {
   'edit-weekly': el => { const c = currentClient(); weeklyForm(c, c.checkins.find(x => x.id === el.dataset.id)); },
   'delete-weekly': el => confirmSheet('Delete check-in?', 'This weekly check-in will be removed.', 'Delete', () => {
     save(() => { const c = currentClient(); c.checkins = c.checkins.filter(x => x.id !== el.dataset.id); }, 'Check-in deleted');
+    refresh();
+  }),
+  'add-habit': el => habitForm(Store.client(el.dataset.id || route().id)),
+  'edit-habit': el => { const c = currentClient(); habitForm(c, c.habits.find(h => h.id === el.dataset.id)); },
+  'pick-habit': el => { const f = el.closest('form').elements; f.name.value = el.dataset.name; f.target.value = el.dataset.target; },
+  'toggle-habit': el => {
+    const c = currentClient(), h = c.habits.find(x => x.id === el.dataset.id), d = el.dataset.day;
+    const before = habitStats(h).cur;
+    save(() => { h.done = (h.done || []).includes(d) ? h.done.filter(x => x !== d) : [...(h.done || []), d]; });
+    const st = habitStats(h);
+    if (st.cur > before && [7, 14, 21, 30, 50, 100].includes(st.cur)) celebrate(`🔥 ${st.cur}-day streak! ${c.name.split(' ')[0]}: ${h.name}`);
+    refreshTab();
+  },
+  'delete-habit': el => confirmSheet('Delete habit?', 'This habit and its history will be removed.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.habits = c.habits.filter(h => h.id !== el.dataset.id); }, 'Habit deleted');
     refresh();
   }),
   'add-photo': el => photoForm(Store.client(el.dataset.id || route().id)),

@@ -266,7 +266,16 @@ function seedData() {
   clients[1].checkins = weekly(1, 6, 5);
   clients[2].checkins = weekly(2, 5, 1);
   clients[3].checkins = weekly(3, 4, 10);
-  clients.forEach(x => { x.packages ||= []; x.payments ||= []; x.checkins ||= []; });
+  // Example habits: a daily tick list with some missed days
+  const habit = (name, target, k, rate, days = 40) => ({
+    id: uid(), name, target,
+    done: Array.from({ length: days }, (_, i) => i).filter(i => i === 0 ? false : (Math.sin(i * 1.3 + k) + 1) / 2 < rate || i < 4 + (k % 5)).map(i => addDays(t, -i)),
+  });
+  clients[0].habits = [habit('Drink 2 L water', '2 litres', 1, 0.8), habit('10k steps', '10,000 steps', 2, 0.6), habit('No snacking after 8 pm', '', 3, 0.7)];
+  clients[1].habits = [habit('Hit protein target', '180 g', 4, 0.85), habit('8 hours sleep', '8 h', 5, 0.5)];
+  clients[2].habits = [habit('Stretch 10 minutes', '10 min', 6, 0.65), habit('Drink 2 L water', '2 litres', 7, 0.75)];
+  clients[4].habits = [habit('Pelvic floor exercises', '3 × 10', 8, 0.7), habit('Walk 30 minutes', '30 min', 9, 0.6)];
+  clients.forEach(x => { x.packages ||= []; x.payments ||= []; x.checkins ||= []; x.habits ||= []; });
 
   const c = clients.map(x => x.id);
   const session = (clientId, dayOffset, time, type, done = false) => ({ id: uid(), clientId, date: addDays(t, dayOffset), time, duration: 60, type, done });
@@ -320,7 +329,7 @@ const Store = {
       id: uid(), name: '', goal: '', photo: null, hue: Math.floor(Math.random() * 360),
       phone: '', email: '', startDate: today(), notes: '',
       calorieTarget: 2200, proteinTarget: 140,
-      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [],
+      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [], habits: [],
       gymPlan: Object.fromEntries(DAYS.map(d => [d, { focus: 'Rest', notes: '' }])),
       ...data,
     };

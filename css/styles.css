@@ -577,3 +577,32 @@ img[data-path] { animation: fadeIn .4s ease both; }
   .session-row .icon-btn.plain { width: 30px; height: 30px; }
   .session-row .icon-btn.plain .i { width: 19px; height: 19px; }
 }
+
+/* ---------- Habits ---------- */
+.habit-summary { display: flex; align-items: center; gap: 16px; padding: 14px 16px; }
+.habit-summary .grow { flex: 1; min-width: 0; }
+.habit-summary .title { font-weight: 800; }
+.habit-summary .sub { color: var(--muted); font-size: 14px; }
+.ring { --p: 0; width: 56px; height: 56px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--surface-3) 0); position: relative; }
+.ring::before { content: ''; position: absolute; inset: 6px; border-radius: 50%; background: var(--surface); }
+.ring span { position: relative; font-weight: 900; font-size: 14px; }
+.habit { padding: 14px 16px; }
+.habit-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.habit-name { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; display: flex; flex-direction: column; }
+.habit-name b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.habit-name span { font-size: 13px; color: var(--muted); font-weight: 600; }
+.streak { display: inline-flex; align-items: center; gap: 4px; font-weight: 900; font-size: 16px; color: var(--faint); padding: 6px 10px; border-radius: 12px; background: var(--surface-2); }
+.streak .i { width: 18px; height: 18px; }
+.streak.on { color: #ff9f43; background: rgba(255, 159, 67, .12); }
+.habit-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.hday { display: flex; flex-direction: column; align-items: center; gap: 5px; background: none; border: 0; padding: 0; cursor: pointer; font-size: 11px; font-weight: 700; color: var(--muted); }
+.hday i { width: 100%; max-width: 44px; aspect-ratio: 1; border-radius: 12px; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--border); color: transparent; transition: all .2s var(--spring); }
+.hday i .i { width: 18px; height: 18px; stroke-width: 3; }
+.hday.today span { color: var(--text); }
+.hday.today i { border-color: var(--faint); }
+.hday.on i { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.hday:active i { transform: scale(.9); }
+.habit-foot { display: flex; justify-content: space-between; margin-top: 12px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.habit-foot b { color: var(--text); }
+.habit-foot b.score.good { color: var(--accent); }
