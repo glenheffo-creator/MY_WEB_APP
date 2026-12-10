@@ -36,15 +36,25 @@ Then open **http://localhost:3000** and sign in. In GitHub Codespaces, open the 
 
 **First sign-in:** if the browser you sign in on has data from the earlier browser-only version, it moves into your account automatically, photos included. Otherwise you start with five example clients. To clear those, use **Settings → Delete all data**.
 
-## Hosting (Netlify)
+## Hosting (Cloudflare Pages)
 
-The live app is hosted on Netlify and connected to this GitHub repo. **Every push to `main` goes live automatically** within a minute or two. [`netlify.toml`](netlify.toml) publishes only the app files (no build step is needed).
+The live app is hosted on **Cloudflare Pages**, connected to this GitHub repo. Every push to `main` goes live automatically within a minute or two. The free plan has plenty of room for this app.
 
-To set it up again: Netlify → **Add new site → Import an existing project → GitHub → MY_WEB_APP → Deploy**. Then in Supabase, go to **Authentication → URL Configuration** and put the Netlify address in **Site URL** and **Redirect URLs**.
+**Set up (one time, about 15 minutes):**
+1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com) (free).
+2. Go to **Workers & Pages → Create → Pages → Connect to Git**, allow access to GitHub and choose **MY_WEB_APP**.
+3. Build settings: **Framework preset** *None*, **Build command** `npm run build`, **Build output directory** `dist`. Leave **Root directory** empty.
+4. Under **Environment variables (advanced)**, add `SUPABASE_URL` (your project URL, the same as in `js/config.js`) and `SUPABASE_SERVICE_ROLE_KEY` (the Supabase **secret** key, from Project Settings → API Keys). Click **Encrypt** on the secret key. Then click **Save and Deploy**.
+5. Your address will be `https://YOUR-PROJECT.pages.dev` (shown when the deploy finishes).
+6. In Supabase, go to **Authentication → URL Configuration**: set **Site URL** to that address, and add `https://YOUR-PROJECT.pages.dev/**` to **Redirect URLs**. Save.
+
+If you change the environment variables later, redeploy (**Deployments → ⋯ → Retry deployment**) for them to take effect.
+
+The invite helper lives in [`lib/invite-client.mjs`](lib/invite-client.mjs). Cloudflare runs it from [`functions/api/invite-client.js`](functions/api/invite-client.js), and security headers come from [`_headers`](_headers). The Netlify setup ([`netlify.toml`](netlify.toml)) still works if you ever go back.
 
 ## Client app
 
-Each client can have their own Track3D app at **`/client.html`** on your Netlify address. It shows their plan, training week, meal plan, workouts, personal bests, goals, habits, check-ins, progress charts, upcoming sessions and **sessions left** on their package. It never shows your coach notes, prices, payments, photos or their contact details.
+Each client can have their own Track3D app at **`/client.html`** on your site's address. It shows their plan, training week, meal plan, workouts, personal bests, goals, habits, check-ins, progress charts, upcoming sessions and **sessions left** on their package. It never shows your coach notes, prices, payments, photos or their contact details.
 
 **Prescribed workouts:** on a client's **Gym plan** tab, tap **New workout** to build one exactly as you coach it:
 - Tick **Superset with the one above** to group exercises. Two make a superset, three a tri-set, four or more a giant set (shown as A1/A2, B1/B2/B3…).
@@ -67,8 +77,8 @@ You can record the same way in the coach app (**Start** on the workout), for exa
 **One-time setup for invites:**
 1. In Supabase, open **SQL Editor** and run the latest [`supabase/schema.sql`](supabase/schema.sql) again. It is safe to re-run.
 2. In Supabase, go to **Project Settings → API Keys** and copy the **secret** key (`service_role`). Keep it secret: it never goes in the app's code.
-3. In Netlify, go to **Site configuration → Environment variables** and add `SUPABASE_URL` (your project URL, the same as in `js/config.js`) and `SUPABASE_SERVICE_ROLE_KEY` (the secret key). Then redeploy (**Deploys → Trigger deploy**).
-4. In Supabase, go to **Authentication → URL Configuration** and add `https://YOUR-SITE.netlify.app/**` to **Redirect URLs**.
+3. Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the hosting settings and redeploy (see **Hosting** above).
+4. In Supabase, go to **Authentication → URL Configuration** and add `https://YOUR-PROJECT.pages.dev/**` to **Redirect URLs**.
 5. Optional: in **Authentication → Providers → Email**, set **Email OTP Expiration** to 86400 (24 hours) so links last a day.
 
 Invites only work on the live site, not on `npm start`.
@@ -106,7 +116,10 @@ js/store.js         Data model and example data
 js/shared.js        Helpers shared by both apps (formatting, PRs, goals, habits…)
 js/app.js           Pages, forms, routing and interactions
 js/client.js        Client app pages and sign-in
-netlify/functions/  Invite-link helper (runs on Netlify, holds the secret key)
+lib/invite-client.mjs   Invite-link helper (runs on the host, holds the secret key)
+functions/api/      Cloudflare Pages wrapper for the invite helper
+netlify/functions/  Netlify wrapper for the invite helper (kept as a fallback)
+_headers            Security headers (Cloudflare Pages)
 js/voice.js         Voice logging: speech to text, and text to sets/reps/weight
 js/chart.js         Progress line chart
 js/icons.js         Icon set

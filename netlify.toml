@@ -1,6 +1,7 @@
-# Netlify settings: publishes only the app's files (not the server or setup scripts).
+# Netlify settings (the app now runs on Cloudflare Pages; this is kept so Netlify still works).
+# Publishes only the app's files (not the server or setup scripts).
 [build]
-  command = "rm -rf dist && mkdir dist && cp -r index.html client.html icon.svg manifest.webmanifest client.webmanifest css js dist/"
+  command = "npm run build"
   publish = "dist"
 
 # Server-side helper for client invites (holds the Supabase secret key).

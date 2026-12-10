@@ -2030,14 +2030,14 @@ function clientAppSheet(c) {
       const { data: { session } } = await Cloud.sb.auth.getSession();
       let res, body;
       try {
-        res = await fetch('/.netlify/functions/invite-client', {
+        res = await fetch('/api/invite-client', {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${session?.access_token || ''}` },
           body: JSON.stringify({ clientId: c.id, email }),
         });
         body = await res.json().catch(() => ({}));
       } catch { toast('Could not reach the invite service. Check your connection.', true); return false; }
-      if (res.status === 404 && !body.error) { toast('Invites only work on the live site (Netlify), not on this preview.', true); return false; }
+      if (res.status === 404 && !body.error) { toast('Invites only work on the live site, not on this preview.', true); return false; }
       if (!res.ok || !body.link) { toast(body.error || 'Could not create the link', true); return false; }
       if (!c.email) save(() => { Store.client(c.id).email = email; });
       await Cloud.loadAccounts();

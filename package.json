@@ -4,7 +4,8 @@
   "description": "Track3D: client management for personal trainers.",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "rm -rf dist && mkdir dist && cp -r index.html client.html icon.svg manifest.webmanifest client.webmanifest _headers css js dist/"
   },
   "engines": {
     "node": ">=18"
