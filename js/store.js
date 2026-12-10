@@ -254,7 +254,19 @@ function seedData() {
   Object.assign(clients[1], { packages: [pack('10 sessions', 10, 400, -30)], payments: [pay(200, -30, 'Bank transfer', 'First half')] });
   Object.assign(clients[2], { packages: [pack('5 sessions', 5, 225, -14)], payments: [pay(225, -14, 'Cash')] });
   Object.assign(clients[3], { packages: [pack('20 sessions', 20, 720, -60)], payments: [pay(720, -60, 'Bank transfer')] });
-  clients.forEach(x => { x.packages ||= []; x.payments ||= []; });
+  // Example weekly check-ins (Emma has none yet, so hers shows as due)
+  const WINS = ['Hit protein target 6 of 7 days', 'New PR in the gym', 'Walked 10k steps every day', 'Slept better this week', 'Meal prepped on Sunday', 'Felt strong in every session'];
+  const STRUGGLES = ['Busy week at work', 'Weekend eating was off plan', 'Sore knees after leg day', 'Only slept 6 hours a few nights', '', 'Missed one session'];
+  const weekly = (k, weeks, lastBack) => Array.from({ length: weeks }, (_, i) => {
+    const r = n => Math.max(1, Math.min(5, Math.round(3.4 + i * 0.12 + Math.sin(i * 2.1 + k + n) * 1.1)));
+    return { id: uid(), date: addDays(t, -lastBack - (weeks - 1 - i) * 7), energy: r(1), sleep: r(2), mood: r(3), stress: 6 - r(4), nutrition: r(5),
+      wins: WINS[(i + k) % WINS.length], struggles: STRUGGLES[(i * 2 + k) % STRUGGLES.length], coachNotes: '' };
+  });
+  clients[0].checkins = weekly(0, 6, 2);
+  clients[1].checkins = weekly(1, 6, 5);
+  clients[2].checkins = weekly(2, 5, 1);
+  clients[3].checkins = weekly(3, 4, 10);
+  clients.forEach(x => { x.packages ||= []; x.payments ||= []; x.checkins ||= []; });
 
   const c = clients.map(x => x.id);
   const session = (clientId, dayOffset, time, type, done = false) => ({ id: uid(), clientId, date: addDays(t, dayOffset), time, duration: 60, type, done });
@@ -308,7 +320,7 @@ const Store = {
       id: uid(), name: '', goal: '', photo: null, hue: Math.floor(Math.random() * 360),
       phone: '', email: '', startDate: today(), notes: '',
       calorieTarget: 2200, proteinTarget: 140,
-      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [],
+      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [],
       gymPlan: Object.fromEntries(DAYS.map(d => [d, { focus: 'Rest', notes: '' }])),
       ...data,
     };

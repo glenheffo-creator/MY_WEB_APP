@@ -1,8 +1,8 @@
 // Lightweight SVG line chart with an animated draw, crosshair and tooltip.
-function renderLineChart(el, points, { unit = '', decimals = 1 } = {}) {
+function renderLineChart(el, points, { unit = '', decimals = 1, emptyText = 'Add at least two measurements to see a chart.', min, max } = {}) {
   if (!el) return;
   if (points.length < 2) {
-    el.innerHTML = `<div class="chart-empty">Add at least two check-ins to see a chart.</div>`;
+    el.innerHTML = `<div class="chart-empty">${emptyText}</div>`;
     return;
   }
   const W = Math.max(280, el.clientWidth || 600);
@@ -15,6 +15,8 @@ function renderLineChart(el, points, { unit = '', decimals = 1 } = {}) {
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const span = hi - lo || 1;
   lo -= span * 0.2; hi += span * 0.2;
+  if (min != null) lo = Math.max(lo, min);
+  if (max != null) hi = Math.min(hi, max);
   const t0 = times[0], t1 = times[times.length - 1] || t0 + 1;
   const x = t => pad.l + ((t - t0) / (t1 - t0 || 1)) * iw;
   const y = v => pad.t + (1 - (v - lo) / (hi - lo)) * ih;

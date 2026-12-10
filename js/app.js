@@ -88,6 +88,28 @@ function prGain(r, prev) {
   return r.weight > 0 && prev.weight === 0 ? 'First weighted' : '';
 }
 
+// ---------- Weekly check-ins ----------
+const RATINGS = [
+  { key: 'energy', label: 'Energy', low: 'Drained', high: 'Buzzing' },
+  { key: 'sleep', label: 'Sleep', low: 'Poor', high: 'Great' },
+  { key: 'mood', label: 'Mood', low: 'Low', high: 'Great' },
+  { key: 'stress', label: 'Stress', low: 'Calm', high: 'Very high', invert: true },
+  { key: 'nutrition', label: 'Nutrition', low: 'Off plan', high: 'On plan' },
+];
+const CHECKIN_EVERY = 7; // days
+/** Overall wellbeing out of 5 (stress counts in reverse). */
+function wellbeing(ci) {
+  const vals = RATINGS.map(r => ci[r.key]).map((v, i) => (v == null ? null : RATINGS[i].invert ? 6 - v : +v)).filter(v => v != null);
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+const sortedCheckins = c => [...(c.checkins || [])].sort((a, b) => a.date.localeCompare(b.date));
+function checkinStatus(c) {
+  const last = sortedCheckins(c).pop();
+  const days = last ? Math.round((toDate(today()) - toDate(last.date)) / 86400000) : null;
+  return { last, days, due: !last || days >= CHECKIN_EVERY };
+}
+const scoreClass = v => (v == null ? '' : v >= 4 ? 'good' : v >= 3 ? 'ok' : 'low');
+
 // ---------- Packages & payments ----------
 const currency = () => Store.settings.currency || '£';
 function money(n) {
@@ -172,6 +194,7 @@ function afterRender(root) {
   // Tabs + chart
   moveTabIndicator();
   drawChart();
+  drawWellChart();
 }
 
 window.addEventListener('hashchange', () => { ui.navigated = true; closeSheet(); render(); });
@@ -300,6 +323,7 @@ function clientListHTML() {
         <div class="meta">
           ${ns ? `<span class="chip accent">${icon('clock')}${relDay(ns.date) === 'Today' ? 'Today' : fmtDay(ns.date)} ${ns.time}</span>` : ''}
           ${last ? `<span class="chip">Last: ${relDay(last.date)}</span>` : '<span class="chip">No workouts yet</span>'}
+          ${checkinStatus(c).due ? `<span class="chip warn">${icon('smile')}Check-in due</span>` : ''}
           ${billingChips(c)}
         </div>
       </div>
@@ -310,7 +334,7 @@ function clientListHTML() {
 
 // ---------- Client profile ----------
 const TABS = [
-  ['workouts', 'Workouts'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'], ['billing', 'Payments'],
+  ['workouts', 'Workouts'], ['checkins', 'Check-ins'], ['progress', 'Progress'], ['photos', 'Photos'], ['meals', 'Meal plan'], ['gym', 'Gym plan'], ['billing', 'Payments'],
 ];
 
 function pageClient(c) {
@@ -351,6 +375,7 @@ function tabHTML(c) {
     case 'meals': return mealsTab(c);
     case 'gym': return gymTab(c);
     case 'billing': return billingTab(c);
+    case 'checkins': return checkinsTab(c);
     default: return workoutsTab(c);
   }
 }
@@ -436,7 +461,7 @@ function progressTab(c) {
   const diff = first && last ? last[m.key] - first[m.key] : 0;
   const rows = sortedProgress(c).reverse();
   return `
-  <button class="btn btn-primary btn-block" data-action="add-checkin" data-id="${c.id}">${icon('plus')}Add check-in</button>
+  <button class="btn btn-primary btn-block" data-action="add-checkin" data-id="${c.id}">${icon('plus')}Add measurements</button>
   <div class="section-title">Trends</div>
   <div class="metric-chips">
     ${MEASUREMENTS.map(x => `<button class="${x.key === m.key ? 'active' : ''}" data-action="metric" data-metric="${x.key}">${x.label}</button>`).join('')}
@@ -451,15 +476,15 @@ function progressTab(c) {
     <div class="chart-wrap" id="chart"></div>
   </div>
   ${prBoard(c)}
-  <div class="section-title">Check-ins <span class="muted small">${rows.length}</span></div>
+  <div class="section-title">Measurements <span class="muted small">${rows.length}</span></div>
   ${rows.length ? `
   <div class="card" style="padding:6px 10px">
     <div class="table-scroll"><table class="history-table">
       <thead><tr><th>Date</th>${MEASUREMENTS.map(x => `<th>${x.label}</th>`).join('')}<th></th></tr></thead>
       <tbody>${rows.map(r => `<tr><td>${fmtShort(r.date)}</td>${MEASUREMENTS.map(x => `<td>${r[x.key] ?? '–'}</td>`).join('')}
-        <td><button class="icon-btn plain" style="width:32px;height:32px" data-action="delete-checkin" data-id="${r.id}" aria-label="Delete check-in">${icon('trash')}</button></td></tr>`).join('')}</tbody>
+        <td><button class="icon-btn plain" style="width:32px;height:32px" data-action="delete-checkin" data-id="${r.id}" aria-label="Delete measurements">${icon('trash')}</button></td></tr>`).join('')}</tbody>
     </table></div>
-  </div>` : empty('trend', 'No check-ins yet', 'Add weight and measurements to see progress charts.')}`;
+  </div>` : empty('trend', 'No measurements yet', 'Add weight and measurements to see progress charts.')}`;
 }
 
 function prBoard(c) {
@@ -489,8 +514,14 @@ function drawChart() {
   const pts = sortedProgress(c).filter(p => p[m.key] != null && p[m.key] !== '').map(p => ({ date: p.date, value: +p[m.key] }));
   renderLineChart(el, pts, { unit: metricUnit(m) });
 }
+function drawWellChart() {
+  const el = $('#wellChart'); if (!el) return;
+  const c = Store.client(route().id); if (!c) return;
+  const pts = sortedCheckins(c).map(ci => ({ date: ci.date, value: wellbeing(ci) })).filter(p => p.value != null);
+  renderLineChart(el, pts.map(p => ({ ...p, value: +p.value.toFixed(1) })), { unit: '/ 5', emptyText: 'Add two check-ins to see a trend.', min: 1, max: 5 });
+}
 let resizeTimer;
-window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawChart(); moveTabIndicator(); }, 150); });
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawChart(); drawWellChart(); moveTabIndicator(); }, 150); });
 
 // --- Photos tab
 function photosTab(c) {
@@ -573,6 +604,46 @@ function gymTab(c) {
         <div style="flex:1;min-width:0"><div class="focus">${esc(p.focus || 'Rest')}</div>${p.notes ? `<div class="notes">${esc(p.notes)}</div>` : ''}</div>
       </div>`;
     }).join('')}
+  </div>`;
+}
+
+// --- Weekly check-ins tab
+function checkinsTab(c) {
+  const list = sortedCheckins(c).reverse();
+  const st = checkinStatus(c);
+  const recent = list.slice(0, 4).map(wellbeing).filter(v => v != null);
+  const avg = recent.length ? recent.reduce((a, b) => a + b, 0) / recent.length : null;
+  return `
+  <div class="card checkin-status ${st.due ? 'due' : ''}">
+    <div class="row-icon ${st.due ? 'warn' : 'paid'}">${icon('smile')}</div>
+    <div class="grow">
+      <div class="title">${!st.last ? 'No check-ins yet' : st.due ? `Check-in due · last one ${st.days} days ago` : `Up to date · last one ${relDay(st.last.date).toLowerCase()}`}</div>
+      <div class="sub">${avg != null ? `Average wellbeing (last ${recent.length}): <b class="score ${scoreClass(avg)}">${avg.toFixed(1)} / 5</b>` : 'Ask how their week went: energy, sleep, mood, stress and nutrition.'}</div>
+    </div>
+  </div>
+  <button class="btn btn-primary btn-block" data-action="add-weekly" data-id="${c.id}" style="margin-top:12px">${icon('plus')}New weekly check-in</button>
+  ${list.length > 1 ? `
+  <div class="section-title">Wellbeing trend</div>
+  <div class="card chart-card"><div class="chart-wrap" id="wellChart"></div></div>` : ''}
+  <div class="section-title">History <span class="muted small">${list.length}</span></div>
+  <div class="list stagger">
+    ${list.length ? list.map((ci, i) => {
+      const w = wellbeing(ci);
+      return `
+      <div class="card checkin-card" style="--i:${Math.min(i, 8)}">
+        <div class="checkin-head">
+          <div><div class="title">${fmtLong(ci.date)}</div><div class="sub muted small">${relDay(ci.date)}${ci.weight != null ? ` · ${ci.weight} ${unit()}` : ''}</div></div>
+          ${w != null ? `<span class="score-pill ${scoreClass(w)}">${w.toFixed(1)}</span>` : ''}
+          <button class="icon-btn plain" data-action="edit-weekly" data-id="${ci.id}" aria-label="Edit check-in">${icon('edit')}</button>
+        </div>
+        <div class="ratings">
+          ${RATINGS.map(r => ci[r.key] == null ? '' : `<div class="rating"><span>${r.label}</span><div class="dots ${scoreClass(r.invert ? 6 - ci[r.key] : ci[r.key])}">${[1, 2, 3, 4, 5].map(n => `<i class="${n <= ci[r.key] ? 'on' : ''}"></i>`).join('')}</div></div>`).join('')}
+        </div>
+        ${ci.wins ? `<div class="ci-note"><b>Wins</b>${esc(ci.wins)}</div>` : ''}
+        ${ci.struggles ? `<div class="ci-note"><b>Struggles</b>${esc(ci.struggles)}</div>` : ''}
+        ${ci.coachNotes ? `<div class="ci-note coach"><b>Coach notes</b>${esc(ci.coachNotes)}</div>` : ''}
+      </div>`;
+    }).join('') : empty('smile', 'No weekly check-ins yet', 'Check in once a week to spot problems early and keep clients on track.')}
   </div>`;
 }
 
@@ -1025,22 +1096,68 @@ function workoutForm(clientId, prefill) {
 function checkinForm(c) {
   const last = sortedProgress(c).pop() || {};
   openSheet({
-    title: 'New check-in',
+    title: 'Add measurements',
     html: `<form>
       <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" required></div>
       <div class="field-row">
         ${MEASUREMENTS.map(m => `<div class="field"><label>${m.label} (${metricUnit(m)})</label>
           <input name="${m.key}" type="number" step="0.1" min="0" inputmode="decimal" placeholder="${last[m.key] ?? ''}"></div>`).join('')}
       </div>
-      <p class="muted small" style="margin-top:-4px">Fill in whatever you measured. Grey numbers show the last check-in.</p>
-      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save check-in</button></div>
+      <p class="muted small" style="margin-top:-4px">Fill in whatever you measured. Grey numbers show the last measurements.</p>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save measurements</button></div>
     </form>`,
     onSubmit: d => {
       const entry = { id: uid(), date: d.date };
       let any = false;
       MEASUREMENTS.forEach(m => { const v = num(d[m.key]); entry[m.key] = v; if (v != null) any = true; });
       if (!any) { toast('Enter at least one measurement', true); return false; }
-      if (!save(() => Store.client(c.id).progress.push(entry), 'Check-in saved')) return false;
+      if (!save(() => Store.client(c.id).progress.push(entry), 'Measurements saved')) return false;
+      refresh();
+    },
+  });
+}
+
+function weeklyForm(c, ci) {
+  const editing = !!ci;
+  ci = ci || {};
+  const rate = r => `
+    <div class="rate-field">
+      <div class="rate-top"><label>${r.label}</label><span class="muted small">1 ${r.low} · 5 ${r.high}</span></div>
+      <div class="rate">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="${r.key}" value="${n}" ${+ci[r.key] === n ? 'checked' : ''}><span>${n}</span></label>`).join('')}</div>
+    </div>`;
+  openSheet({
+    title: editing ? 'Edit check-in' : 'Weekly check-in',
+    html: `<form>
+      <p class="muted" style="margin:0 0 14px">How was <b>${esc(c.name.split(' ')[0])}</b>'s week?</p>
+      <div class="field-row">
+        <div class="field"><label>Date</label><input name="date" type="date" value="${ci.date || today()}" required></div>
+        <div class="field"><label>Weight (${unit()}, optional)</label><input name="weight" type="number" step="0.1" min="0" inputmode="decimal" value="${ci.weight ?? ''}"></div>
+      </div>
+      ${RATINGS.map(rate).join('')}
+      <div class="field"><label>Wins this week</label><textarea name="wins" placeholder="e.g. Hit protein every day, new squat PR">${esc(ci.wins)}</textarea></div>
+      <div class="field"><label>Struggles</label><textarea name="struggles" placeholder="e.g. Late nights, missed Friday's session">${esc(ci.struggles)}</textarea></div>
+      <div class="field"><label>Coach notes (only you see these)</label><textarea name="coachNotes" placeholder="e.g. Reduce volume next week">${esc(ci.coachNotes)}</textarea></div>
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-weekly" data-id="${ci.id}" aria-label="Delete check-in">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Save changes' : 'Save check-in'}</button>
+      </div>
+    </form>`,
+    onSubmit: d => {
+      const data = { date: d.date, weight: num(d.weight), wins: d.wins.trim(), struggles: d.struggles.trim(), coachNotes: d.coachNotes.trim() };
+      RATINGS.forEach(r => { data[r.key] = num(d[r.key]); });
+      if (RATINGS.every(r => data[r.key] == null) && !data.wins && !data.struggles && data.weight == null) { toast('Fill in at least one rating', true); return false; }
+      save(() => {
+        const cl = Store.client(c.id);
+        if (editing) Object.assign(cl.checkins.find(x => x.id === ci.id), data);
+        else (cl.checkins ||= []).push({ id: uid(), ...data });
+        // A weight given here also goes on the Progress chart (once per date)
+        if (data.weight != null) {
+          const p = cl.progress.find(x => x.date === data.date);
+          if (p) p.weight = data.weight;
+          else cl.progress.push({ id: uid(), date: data.date, ...Object.fromEntries(MEASUREMENTS.map(m => [m.key, null])), weight: data.weight });
+        }
+      }, editing ? 'Check-in updated' : 'Check-in saved');
+      if (route().page === 'client' && route().id === c.id) ui.clientTab = 'checkins';
       refresh();
     },
   });
@@ -1325,7 +1442,8 @@ function quickAdd() {
       ${opt('add-session', 'calendar', 'Book session', 'Add to your schedule')}
       ${opt('add-client', 'users', 'Add client', 'Create a new client profile')}
       ${opt('go-library', 'book', 'Templates & exercises', 'Your workout library')}
-      ${clientId ? opt('add-checkin', 'scale', 'Add check-in', 'Weight & measurements') : ''}
+      ${clientId ? opt('add-weekly', 'smile', 'Weekly check-in', 'Energy, sleep, mood & wins') : ''}
+      ${clientId ? opt('add-checkin', 'scale', 'Add measurements', 'Weight, body fat & sizes') : ''}
       ${clientId ? opt('add-photo', 'camera', 'Progress photo', 'Upload a new picture') : ''}
       ${clientId ? opt('add-payment', 'wallet', 'Record payment', 'Money received from this client') : ''}
     </div>`,
@@ -1408,8 +1526,14 @@ const actions = {
   'toggle-prs': () => { ui.allPRs = !ui.allPRs; refreshTab(); },
   metric: el => { ui.metric = el.dataset.metric; refreshTab(); },
   'add-checkin': el => checkinForm(Store.client(el.dataset.id || route().id)),
-  'delete-checkin': el => confirmSheet('Delete check-in?', 'These measurements will be removed.', 'Delete', () => {
-    save(() => { const c = currentClient(); c.progress = c.progress.filter(p => p.id !== el.dataset.id); }, 'Check-in deleted');
+  'delete-checkin': el => confirmSheet('Delete measurements?', 'These measurements will be removed.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.progress = c.progress.filter(p => p.id !== el.dataset.id); }, 'Measurements deleted');
+    refresh();
+  }),
+  'add-weekly': el => weeklyForm(Store.client(el.dataset.id || route().id)),
+  'edit-weekly': el => { const c = currentClient(); weeklyForm(c, c.checkins.find(x => x.id === el.dataset.id)); },
+  'delete-weekly': el => confirmSheet('Delete check-in?', 'This weekly check-in will be removed.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.checkins = c.checkins.filter(x => x.id !== el.dataset.id); }, 'Check-in deleted');
     refresh();
   }),
   'add-photo': el => photoForm(Store.client(el.dataset.id || route().id)),
