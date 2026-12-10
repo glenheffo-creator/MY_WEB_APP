@@ -430,6 +430,7 @@ function refreshTab() {
 }
 
 // --- Workouts tab
+const fromApp = x => (x.source === 'client' ? ` <span class="chip app-badge" title="Logged by the client in their app">${icon('phoneApp')}From app</span>` : '');
 function workoutsTab(c) {
   const list = [...c.workouts].sort((a, b) => b.date.localeCompare(a.date));
   const prs = new Set(prData(c).events.map(e => `${e.workoutId}:${e.i}`));
@@ -445,7 +446,7 @@ function workoutsTab(c) {
         <div class="workout-head" data-action="toggle-workout" data-id="${w.id}">
           <div class="workout-date"><b>${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { month: 'short' })}</span></div>
           <div class="grow" style="flex:1;min-width:0">
-            <div class="title" style="font-weight:800">${esc(w.name)}${prCount ? ` <span class="chip accent pr-chip">${icon('trophy')}${prCount} PR${prCount > 1 ? 's' : ''}</span>` : ''}</div>
+            <div class="title" style="font-weight:800">${esc(w.name)}${prCount ? ` <span class="chip accent pr-chip">${icon('trophy')}${prCount} PR${prCount > 1 ? 's' : ''}</span>` : ''}${fromApp(w)}</div>
             <div class="sub muted small">${w.exercises.length} exercises · ${fmtNum(volume(w))} ${unit()} volume · ${relDay(w.date)}</div>
           </div>
           <span class="toggle">${icon('down')}</span>
@@ -555,7 +556,7 @@ function photosTab(c) {
       return `<button class="photo ${n ? 'selected' : ''}" data-action="select-photo" data-id="${p.id}" style="--i:${Math.min(i, 8)}">
         <img ${imgAttr(p.src)} alt="Progress photo ${fmtShort(p.date)}">
         <span class="sel">${n || ''}</span>
-        <span class="cap">${fmtShort(p.date)}${p.note ? `<br><span style="font-weight:500;opacity:.75">${esc(p.note)}</span>` : ''}</span>
+        <span class="cap">${fmtShort(p.date)}${p.source === 'client' ? ' · 📲' : ''}${p.note ? `<br><span style="font-weight:500;opacity:.75">${esc(p.note)}</span>` : ''}</span>
       </button>`;
     }).join('')}
   </div>
@@ -649,7 +650,7 @@ function checkinsTab(c) {
       return `
       <div class="card checkin-card" style="--i:${Math.min(i, 8)}">
         <div class="checkin-head">
-          <div><div class="title">${fmtLong(ci.date)}</div><div class="sub muted small">${relDay(ci.date)}${ci.weight != null ? ` · ${ci.weight} ${unit()}` : ''}</div></div>
+          <div><div class="title">${fmtLong(ci.date)}${fromApp(ci)}</div><div class="sub muted small">${relDay(ci.date)}${ci.weight != null ? ` · ${ci.weight} ${unit()}` : ''}</div></div>
           ${w != null ? `<span class="score-pill ${scoreClass(w)}">${w.toFixed(1)}</span>` : ''}
           <button class="icon-btn plain" data-action="edit-weekly" data-id="${ci.id}" aria-label="Edit check-in">${icon('edit')}</button>
         </div>
@@ -1083,26 +1084,6 @@ function save(mutate, msg) {
 // ---------------------------------------------------------------------------
 // Image helpers (resize before saving so browser storage lasts longer)
 // ---------------------------------------------------------------------------
-function readImage(file, maxSize = 900, quality = 0.8) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = reject;
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Could not read that image'));
-      img.onload = () => {
-        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 document.addEventListener('change', async e => {
   const input = e.target;

@@ -46,6 +46,8 @@ To set it up again: Netlify → **Add new site → Import an existing project �
 
 Each client can have their own Track3D app at **`/client.html`** on your Netlify address. It shows their plan, training week, meal plan, workouts, personal bests, goals, habits, check-ins, progress charts, upcoming sessions and **sessions left** on their package. It never shows your coach notes, prices, payments, photos or their contact details.
 
+**Clients can log their own:** workouts (including by voice: *“squats 4 by 8 at 60 kilos”*, or repeat a recent workout), weekly check-ins, measurements, progress photos (sent privately to you; they can't see stored photos) and daily habit ticks. They can delete workouts they logged themselves. When you open the coach app, or come back to it, everything new is added to the client's record, marked **From app**, and a message tells you what came in (for example *“📲 Sarah logged a workout and checked in”*). Until then, the client already sees their own entries in their app.
+
 **To invite a client:** open their profile and tap **Invite to app**. Check their email, then tap **Create invite link** and send the link by WhatsApp, text, email or copy and paste. The link works once. Tapping it signs them in and asks them to choose a password. After that they sign in with their email and password. The chip on their profile changes from *Invite to app* to *Invited*, then *Using the app*. Tap it to send a new link (for example if they forget their password) or to remove their access.
 
 **One-time setup for invites:**

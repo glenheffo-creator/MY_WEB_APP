@@ -147,6 +147,9 @@ begin
 
   return jsonb_build_object(
     'client', c,
+    'entries', (select coalesce(jsonb_agg(jsonb_build_object('kind', e.kind, 'data', e.data) order by e.created_at), '[]'::jsonb)
+                from public.client_entries e where e.owner = acc.owner and e.client_id = acc.client_id),
+    'photoFolder', acc.owner::text || '/' || acc.client_id,
     'sessions', sess,
     'trainer', coalesce(trainer, '{}'::jsonb),
     'sessionsLeft', case when since is null then null else bought - used end,
@@ -167,3 +170,64 @@ revoke all on function public.client_joined()  from public, anon;
 grant execute on function public.is_client_user() to authenticated;
 grant execute on function public.client_portal()  to authenticated;
 grant execute on function public.client_joined()  to authenticated;
+
+-- ===========================================================================
+-- Client app, phase 2: clients log workouts, check-ins, measurements, habit
+-- ticks and photos. Entries wait here until the trainer app merges them into
+-- the client's record (then deletes them). Clients add entries only through
+-- client_log(), which checks them.
+-- ===========================================================================
+create table if not exists public.client_entries (
+  owner      uuid not null references auth.users (id) on delete cascade,
+  id         text not null,
+  client_id  text not null,
+  user_id    uuid not null references auth.users (id) on delete cascade,
+  kind       text not null check (kind in ('workout', 'checkin', 'progress', 'habit', 'photo', 'remove')),
+  data       jsonb not null,
+  created_at timestamptz not null default now(),
+  primary key (owner, id),
+  foreign key (owner, client_id) references public.clients (owner, id) on delete cascade
+);
+create index if not exists client_entries_by_client on public.client_entries (owner, client_id, created_at);
+create index if not exists client_entries_by_user   on public.client_entries (user_id, created_at);
+alter table public.client_entries enable row level security;
+revoke all on public.client_entries from anon, authenticated;
+grant select, delete on public.client_entries to authenticated;
+drop policy if exists "trainer reads entries"  on public.client_entries;
+drop policy if exists "trainer clears entries" on public.client_entries;
+create policy "trainer reads entries"  on public.client_entries for select to authenticated using (owner = auth.uid());
+create policy "trainer clears entries" on public.client_entries for delete to authenticated using (owner = auth.uid());
+
+create or replace function public.client_log(p_kind text, p_data jsonb) returns void
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  acc public.client_accounts;
+begin
+  select * into acc from public.client_accounts where user_id = auth.uid();
+  if not found then raise exception 'This login is not linked to a client'; end if;
+  if p_kind not in ('workout', 'checkin', 'progress', 'habit', 'photo', 'remove') then raise exception 'Unknown entry type'; end if;
+  if jsonb_typeof(p_data) <> 'object' or coalesce(p_data->>'id', '') !~ '^[A-Za-z0-9_-]{1,40}$' then raise exception 'Bad entry'; end if;
+  if octet_length(p_data::text) > 20000 then raise exception 'Entry too large'; end if;
+  if (select count(*) from public.client_entries where user_id = auth.uid() and created_at > now() - interval '1 hour') >= 300 then
+    raise exception 'Too many entries. Try again later.';
+  end if;
+  insert into public.client_entries (owner, id, client_id, user_id, kind, data)
+  values (acc.owner, p_data->>'id', acc.client_id, auth.uid(), p_kind, p_data)
+  on conflict (owner, id) do nothing;
+end;
+$$;
+revoke all on function public.client_log(text, jsonb) from public, anon;
+grant execute on function public.client_log(text, jsonb) to authenticated;
+
+-- Clients may upload progress photos into their trainer's folder for them,
+-- named <trainer>/<client>/c-<id>.jpg. They can't read, replace or delete photos.
+drop policy if exists "client uploads photos" on storage.objects;
+create policy "client uploads photos" on storage.objects for insert to authenticated with check (
+  bucket_id = 'photos'
+  and split_part(name, '/', 3) like 'c-%'
+  and split_part(name, '/', 4) = ''
+  and exists (select 1 from public.client_accounts a
+              where a.user_id = auth.uid()
+                and split_part(name, '/', 1) = a.owner::text
+                and split_part(name, '/', 2) = a.client_id)
+);

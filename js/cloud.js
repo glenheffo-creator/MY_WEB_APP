@@ -67,6 +67,33 @@ const Cloud = {
     } catch (e) { console.info('Client app not set up yet:', e.message || e); this.accounts = new Map(); }
   },
 
+  /**
+   * Merge what clients logged in their app (workouts, check-ins, habits…) into
+   * their records, save, then clear those entries. Returns a summary per client.
+   */
+  async mergeEntries() {
+    let rows;
+    try {
+      const { data, error } = await this.sb.from('client_entries').select('id,client_id,kind,data,created_at').order('created_at').limit(1000);
+      if (error) throw error;
+      rows = data;
+    } catch (e) { console.info('No client entries:', e.message || e); return []; }
+    if (!rows.length) return [];
+    const byClient = new Map();
+    const removed = new Set(rows.filter(r => r.kind === 'remove').map(r => r.data?.target));
+    rows.forEach(r => {
+      const c = Store.client(r.client_id);
+      if (c && applyEntry(c, r.kind, r.data) && r.kind !== 'remove' && !removed.has(r.data.id)) (byClient.get(c) || byClient.set(c, []).get(c)).push(r);
+    });
+    try { await this.flush({ throwOnError: true }); } catch { return []; } // entries stay and merge next time
+    const ids = rows.map(r => r.id);
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error } = await this.sb.from('client_entries').delete().in('id', ids.slice(i, i + 200));
+      if (error) console.warn('Could not clear client entries', error); // harmless: merging again changes nothing
+    }
+    return [...byClient].map(([c, list]) => ({ client: c, entries: list }));
+  },
+
   /** True if this sign-in belongs to a client rather than a trainer. */
   async isClientUser() {
     try {
@@ -83,7 +110,7 @@ const Cloud = {
     if (!isNew) {
       Store.state = state;
       this.synced = this.snapshot(state);
-      return { imported: 0 };
+      return { imported: 0, fromClients: await this.mergeEntries() };
     }
     // First sign-in: bring over data saved by the browser-only version, or start with examples.
     let legacy = null;
@@ -112,6 +139,7 @@ const Cloud = {
     Store.state = state;
     this.synced = this.snapshot(state);
     this.lastLoad = Date.now();
+    this.fromClients = await this.mergeEntries();
     return true;
   },
 
@@ -244,9 +272,17 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') { if (Cloud.timer) Cloud.flush(); return; }
   // Back on the app: pick up changes made on another device
   if (Cloud.user && Date.now() - Cloud.lastLoad > 30000 && !document.getElementById('sheet').classList.contains('open')) {
-    try { if (await Cloud.reload()) refresh(); } catch (e) { console.warn(e); }
+    try { if (await Cloud.reload()) { refresh(); announceClientEntries(Cloud.fromClients); } } catch (e) { console.warn(e); }
   }
 });
+
+/** Tell the trainer what clients logged in their app since last time. */
+function announceClientEntries(list) {
+  if (!list?.length) return;
+  const msg = list.length === 1 ? `📲 ${list[0].client.name.split(' ')[0]} ${entrySummary(list[0].entries)} in the app`
+    : `📲 ${list.length} clients logged things in the app: ${list.map(x => x.client.name.split(' ')[0]).join(', ')}`;
+  toast(msg);
+}
 
 // ---------------------------------------------------------------------------
 // Sign-in screens
@@ -276,12 +312,13 @@ const Auth = {
     // Clients who sign in here are sent to their own app
     if (await Cloud.isClientUser()) { location.replace('client.html'); return; }
     try {
-      const { imported } = await Cloud.open(user, msg => this.show('loading', msg));
+      const { imported, fromClients } = await Cloud.open(user, msg => this.show('loading', msg));
       document.body.classList.remove('signed-out');
       document.getElementById('auth').hidden = true;
       hydrateIcons(document);
       render();
       if (imported) toast(`Moved ${imported} client${imported === 1 ? '' : 's'} from this browser to your account`);
+      else announceClientEntries(fromClients);
     } catch (e) {
       console.error(e);
       this.show('failed', e.message || String(e));

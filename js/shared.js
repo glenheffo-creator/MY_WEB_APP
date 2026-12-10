@@ -169,3 +169,106 @@ function billing(c) {
   const paid = pays.reduce((t, p) => t + (+p.amount || 0), 0);
   return { active: packs.length > 0, bought, used, left: bought - used, charged, paid, owed: Math.round((charged - paid) * 100) / 100 };
 }
+
+// ---------------------------------------------------------------------------
+// Images: shrink a chosen photo to a JPEG data URL
+// ---------------------------------------------------------------------------
+function readImage(file, maxSize = 900, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Could not read that image'));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Entries logged in the client app. The coach app merges them into the client's
+// record; the client app applies them on top of what it loaded. Applying the
+// same entry twice changes nothing. Only known fields are copied.
+// ---------------------------------------------------------------------------
+const ENTRY_LISTS = { workout: 'workouts', checkin: 'checkins', progress: 'progress', photo: 'photos' };
+const PHOTO_PATH = /^[0-9a-f-]{36}\/[A-Za-z0-9_-]+\/c-[A-Za-z0-9_-]+\.jpg$/;
+function applyEntry(c, kind, d) {
+  if (!c || !d || typeof d !== 'object' || !/^[A-Za-z0-9_-]{1,40}$/.test(d.id || '')) return false;
+  const txt = (v, n = 500) => String(v ?? '').trim().slice(0, n);
+  const val = v => (v === '' || v == null || !isFinite(+v) || +v < 0 ? null : Math.round(+v * 100) / 100);
+  const isDay = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const has = (list, id) => (c[list] || []).some(x => x.id === id);
+  const setWeight = (date, w, id) => {
+    const p = (c.progress ||= []).find(x => x.date === date);
+    if (p) p.weight = w; else c.progress.push({ id, date, ...Object.fromEntries(MEASUREMENTS.map(m => [m.key, null])), weight: w, source: 'client' });
+  };
+  if (kind === 'workout') {
+    if (!isDay(d.date) || has('workouts', d.id)) return false;
+    const exercises = (Array.isArray(d.exercises) ? d.exercises : []).slice(0, 40)
+      .map(e => ({ name: txt(e?.name, 80), sets: val(e?.sets) ?? 0, reps: val(e?.reps) ?? 0, weight: val(e?.weight) ?? 0 })).filter(e => e.name);
+    if (!exercises.length) return false;
+    const w = { id: d.id, date: d.date, name: txt(d.name, 80) || 'Workout', notes: txt(d.notes), exercises, source: 'client' };
+    if (txt(d.voiceNote)) w.voiceNote = txt(d.voiceNote, 2000);
+    (c.workouts ||= []).push(w);
+    return true;
+  }
+  if (kind === 'checkin') {
+    if (!isDay(d.date) || has('checkins', d.id)) return false;
+    const ci = { id: d.id, date: d.date, weight: val(d.weight), wins: txt(d.wins, 1000), struggles: txt(d.struggles, 1000), source: 'client' };
+    RATINGS.forEach(r => { const n = val(d[r.key]); ci[r.key] = n >= 1 && n <= 5 ? Math.round(n) : null; });
+    (c.checkins ||= []).push(ci);
+    if (ci.weight != null) setWeight(ci.date, ci.weight, 'w' + d.id.slice(0, 39));
+    return true;
+  }
+  if (kind === 'progress') {
+    if (!isDay(d.date) || has('progress', d.id)) return false;
+    const p = { id: d.id, date: d.date, source: 'client' };
+    MEASUREMENTS.forEach(m => { p[m.key] = val(d[m.key]); });
+    if (MEASUREMENTS.every(m => p[m.key] == null)) return false;
+    (c.progress ||= []).push(p);
+    return true;
+  }
+  if (kind === 'habit') {
+    const h = (c.habits || []).find(x => x.id === d.habitId);
+    if (!h || !isDay(d.date)) return false;
+    const done = new Set(h.done || []);
+    d.done ? done.add(d.date) : done.delete(d.date);
+    h.done = [...done].sort();
+    return true;
+  }
+  if (kind === 'photo') {
+    if (!isDay(d.date) || !PHOTO_PATH.test(d.path || '') || has('photos', d.id)) return false;
+    (c.photos ||= []).push({ id: d.id, date: d.date, src: d.path, note: txt(d.note, 200), source: 'client' });
+    return true;
+  }
+  if (kind === 'remove') {
+    const list = ENTRY_LISTS[d.type];
+    if (!list || !c[list]) return false;
+    const before = c[list].length;
+    c[list] = c[list].filter(x => !(x.id === d.target && x.source === 'client'));
+    return c[list].length !== before;
+  }
+  return false;
+}
+
+/** "logged a workout, checked in and ticked 2 habits" */
+function entrySummary(entries) {
+  const n = k => entries.filter(e => e.kind === k).length;
+  const plural = (k, one, many) => (n(k) ? (n(k) === 1 ? one : many.replace('#', n(k))) : '');
+  return [
+    plural('workout', 'logged a workout', 'logged # workouts'),
+    plural('checkin', 'checked in', 'sent # check-ins'),
+    plural('progress', 'added measurements', 'added measurements # times'),
+    plural('photo', 'sent a photo', 'sent # photos'),
+    plural('habit', 'ticked a habit', 'ticked # habits'),
+  ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') || 'made changes';
+}

@@ -31,6 +31,8 @@ const Portal = {
       workouts: [], progress: [], checkins: [], habits: [], goals: [], mealPlan: [], gymPlan: {}, hue: 200,
       ...p.client,
     };
+    // Entries logged here that the coach app hasn't merged yet
+    (p.entries || []).forEach(e => applyEntry(c, e.kind, e.data));
     Store.state = {
       settings: { unit: p.trainer?.unit || 'kg', trainerName: p.trainer?.name || '', currency: '£' },
       clients: [c],
@@ -96,9 +98,18 @@ function pageToday() {
     ${next ? `<div class="next"><span class="dot"></span>Next session: ${relDay(next.date) === 'Today' ? 'today' : esc(fmtDay(next.date))} at ${esc(next.time)}</div>` : ''}
   </section>
 
+  <div class="quick client-quick">
+    <button class="btn btn-primary" data-act="log-workout">${icon('dumbbell')}Log workout</button>
+    <button class="btn btn-secondary" data-act="log-checkin">${icon('smile')}Check in${checkinStatus(c).due ? '<span class="due-dot" aria-label="due"></span>' : ''}</button>
+    <button class="btn btn-secondary" data-act="log-progress">${icon('ruler')}Measurements</button>
+    <button class="btn btn-secondary" data-act="log-photo">${icon('camera')}Photo</button>
+  </div>
+  ${checkinStatus(c).due ? `<div class="card due-card" data-act="log-checkin">${icon('smile')}<span><b>Weekly check-in due</b>${checkinStatus(c).last ? `Last one ${checkinStatus(c).days} days ago. ` : ''}Tell ${esc(coachName())} how your week went.</span></div>` : ''}
+
   ${!rest ? `
   <div class="section-title">Today's training</div>
-  <div class="card today-plan"><div class="title">${esc(plan.focus)}</div>${plan.notes ? `<p>${esc(plan.notes)}</p>` : ''}</div>` : ''}
+  <div class="card today-plan"><div class="title">${esc(plan.focus)}</div>${plan.notes ? `<p>${esc(plan.notes)}</p>` : ''}
+    ${c.workouts.some(w => w.date === t) ? `<p class="done-today">${icon('check')}Logged today. Nice work!</p>` : `<button class="btn btn-secondary btn-sm" data-act="log-workout" data-name="${esc(plan.focus)}" style="margin-top:12px">${icon('plus')}Log this workout</button>`}</div>` : ''}
 
   <div class="grid grid-md-2" style="gap:0 24px">
     <div>
@@ -113,9 +124,10 @@ function pageToday() {
       ${habits.length ? `
       <div class="section-title">Habits <span class="muted small">${habits.filter(x => (x.done || []).includes(t)).length}/${habits.length} today</span></div>
       <div class="list">${habits.map(x => { const st = habitStats(x); return `
-        <div class="row habit-mini"><div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">${x.target ? esc(x.target) + ' · ' : ''}best ${st.best} days</div></div>
+        <button class="row habit-mini" data-act="tick-habit" data-id="${esc(x.id)}" aria-pressed="${st.today}"><div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">${x.target ? esc(x.target) + ' · ' : ''}best ${st.best} days</div></div>
         <span class="streak ${st.cur ? 'on' : ''}">${icon('flame')}${st.cur}</span>
-        <span class="check ${st.today ? 'on' : ''}" aria-label="${st.today ? 'Done today' : 'Not done yet today'}">${icon('check')}</span></div>`; }).join('')}</div>` : ''}
+        <span class="check ${st.today ? 'on' : ''}" aria-label="${st.today ? 'Done today' : 'Tap when done today'}">${icon('check')}</span></button>`; }).join('')}</div>
+      <p class="muted small" style="margin:8px 2px 0">Tap a habit when you've done it today.</p>` : ''}
     </div>
   </div>
 
@@ -221,7 +233,11 @@ function pageProgress() {
         <div class="workout-body"><div>
           <table class="ex-table"><thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Weight</th></tr></thead>
           <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge">${icon('trophy')}PR</span>` : ''}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody></table>
-          ${w.notes ? `<div class="workout-foot"><span class="muted small">${esc(w.notes)}</span></div>` : ''}
+          ${w.notes || w.voiceNote || w.source === 'client' ? `<div class="workout-foot"><span class="muted small">${w.notes ? esc(w.notes) : ''}${w.voiceNote ? `<span class="voice-note">${icon('mic')}“${esc(w.voiceNote)}”</span>` : ''}</span>
+            ${w.source === 'client' ? `<span style="display:flex"><button class="icon-btn plain" style="color:var(--muted)" data-act="repeat-workout" data-id="${esc(w.id)}" aria-label="Log again" title="Log again">${icon('refresh')}</button>
+            <button class="icon-btn plain" data-act="remove" data-type="workout" data-id="${esc(w.id)}" aria-label="Delete workout">${icon('trash')}</button></span>`
+            : `<button class="icon-btn plain" style="color:var(--muted)" data-act="repeat-workout" data-id="${esc(w.id)}" aria-label="Log again" title="Log again">${icon('refresh')}</button>`}</div>`
+          : `<div class="workout-foot"><span></span><button class="icon-btn plain" style="color:var(--muted)" data-act="repeat-workout" data-id="${esc(w.id)}" aria-label="Log again" title="Log again">${icon('refresh')}</button></div>`}
         </div></div>
       </div>`;
     }).join('') : empty('dumbbell', 'No workouts yet', 'Your workouts will show up here.')}
@@ -300,6 +316,303 @@ function exportIcs() {
 }
 
 // ---------------------------------------------------------------------------
+// Logging: entries go to the coach's inbox (client_log) and show here at once
+// ---------------------------------------------------------------------------
+async function logEntry(kind, data) {
+  const { error } = await Portal.sb.rpc('client_log', { p_kind: kind, p_data: data });
+  if (error) throw new Error(/fetch|network/i.test(error.message) ? 'No connection. Try again when you’re back online.' : error.message);
+  applyEntry(Portal.client, kind, data);
+  (Portal.data.entries ||= []).push({ kind, data });
+}
+
+let habitBusy = false;
+async function tickHabit(id) {
+  const h = Portal.client.habits.find(x => x.id === id);
+  if (!h || habitBusy) return;
+  const t = today(), done = !(h.done || []).includes(t);
+  const entry = { id: uid(), habitId: id, date: t, done };
+  habitBusy = true;
+  applyEntry(Portal.client, 'habit', entry); // show it straight away
+  render({ scroll: false });
+  try {
+    const { error } = await Portal.sb.rpc('client_log', { p_kind: 'habit', p_data: entry });
+    if (error) throw error;
+    (Portal.data.entries ||= []).push({ kind: 'habit', data: entry });
+    if (done) {
+      const st = habitStats(h);
+      toast(st.cur >= 3 ? `🔥 ${st.cur}-day streak!` : `${h.name}: done ✓`);
+    }
+  } catch {
+    applyEntry(Portal.client, 'habit', { ...entry, done: !done });
+    render({ scroll: false });
+    toast('Couldn’t save that. Check your connection.', true);
+  } finally { habitBusy = false; }
+}
+
+function removeEntry(type, id) {
+  confirmSheet('Delete this workout?', 'It will be removed for you and your coach.', 'Delete', async () => {
+    await logEntry('remove', { id: uid(), type, target: id });
+    toast('Deleted');
+    render({ scroll: false });
+  });
+}
+
+// ---------- Sheets ----------
+let sheetSubmit = null, sheetBusy = false;
+function openSheet({ title, html, onSubmit, wide = false }) {
+  $('#sheetTitle').textContent = title;
+  const body = $('#sheetBody');
+  body.innerHTML = html;
+  body.scrollTop = 0;
+  hydrateIcons(body);
+  sheetSubmit = onSubmit || null;
+  $('#sheet').classList.toggle('wide', wide);
+  $('#sheet').classList.add('open');
+  $('#sheetBackdrop').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function closeSheet() {
+  Voice.stop();
+  $('#sheet').classList.remove('open');
+  $('#sheetBackdrop').classList.remove('open');
+  document.body.style.overflow = '';
+  sheetSubmit = null;
+}
+$('#sheetBackdrop').addEventListener('click', closeSheet);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+$('#sheetBody').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!sheetSubmit || sheetBusy) return;
+  const form = e.target, handler = sheetSubmit, btn = form.querySelector('[type=submit]');
+  sheetBusy = true;
+  if (btn) { btn.disabled = true; btn.classList.add('loading'); }
+  try {
+    if ((await handler(Object.fromEntries(new FormData(form)), form)) !== false && sheetSubmit === handler) closeSheet();
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'Something went wrong. Check your connection.', true);
+  } finally {
+    sheetBusy = false;
+    if (btn) { btn.disabled = false; btn.classList.remove('loading'); }
+  }
+});
+function confirmSheet(title, message, label, onYes) {
+  openSheet({
+    title,
+    html: `<form><p class="muted" style="margin:0 0 18px">${esc(message)}</p>
+      <div class="sheet-actions"><button type="button" class="btn btn-secondary" data-act="close-sheet">Cancel</button><button class="btn btn-danger" type="submit">${esc(label)}</button></div></form>`,
+    onSubmit: onYes,
+  });
+}
+
+// ---------- Workout form (with voice) ----------
+const myExercises = () => {
+  const seen = new Map();
+  [...Portal.client.workouts.flatMap(w => w.exercises), ...EXERCISE_LIBRARY].forEach(e => { const k = e.name.toLowerCase(); if (!seen.has(k)) seen.set(k, e.name); });
+  return [...seen.values()];
+};
+function readExercises(form) {
+  const fd = new FormData(form);
+  const [n, s, r, w] = ['ex_name', 'ex_sets', 'ex_reps', 'ex_weight'].map(k => fd.getAll(k));
+  return n.map((name, i) => ({ name: name.trim(), sets: num(s[i]) ?? 0, reps: num(r[i]) ?? 0, weight: num(w[i]) ?? 0 })).filter(e => e.name);
+}
+function exerciseRow(e = {}) {
+  return `<div class="exercise-row">
+    <input class="input" name="ex_name" list="exerciseList" placeholder="Exercise" value="${esc(e.name)}" autocomplete="off">
+    <input class="input" name="ex_sets" type="number" inputmode="numeric" min="0" placeholder="3" value="${e.sets ?? ''}">
+    <input class="input" name="ex_reps" type="number" inputmode="numeric" min="0" placeholder="10" value="${e.reps ?? ''}">
+    <input class="input" name="ex_weight" type="number" inputmode="decimal" min="0" step="0.5" placeholder="0" value="${e.weight ?? ''}">
+    <button type="button" class="icon-btn plain" style="width:36px;height:36px" data-act="remove-exercise" aria-label="Remove exercise">${icon('x')}</button>
+  </div>`;
+}
+function fillFromVoice(quiet = false) {
+  const text = ($('#voiceText')?.value || '').trim();
+  if (!text) { if (!quiet) toast('Say or type your sets first', true); return 0; }
+  const found = Voice.parse(text, { names: myExercises(), unit: unit() });
+  if (!found.length) { toast('Couldn’t find any exercises in that. Try “squats 4 by 8 at 100”.', true); return 0; }
+  const rows = $('#exerciseRows');
+  const rowKey = r => ['ex_name', 'ex_sets', 'ex_reps', 'ex_weight'].map(n => r.querySelector(`[name=${n}]`).value.trim().toLowerCase()).join('|');
+  const filled = new Set($$('.exercise-row', rows).filter(r => r.querySelector('[name=ex_name]').value.trim()).map(rowKey));
+  const added = [];
+  found.forEach(e => {
+    const key = [e.name.toLowerCase(), e.sets, e.reps, e.weight].join('|');
+    if (filled.has(key)) return;
+    filled.add(key);
+    const emptyRow = $$('.exercise-row', rows).find(r => !r.querySelector('[name=ex_name]').value.trim());
+    const tmp = document.createElement('div');
+    tmp.innerHTML = exerciseRow(e);
+    const row = tmp.firstElementChild;
+    if (emptyRow) emptyRow.replaceWith(row); else rows.appendChild(row);
+    added.push(row);
+  });
+  hydrateIcons(rows);
+  added.forEach(r => r.classList.add('flash'));
+  if (added.length) toast(`Added ${added.length} exercise${added.length === 1 ? '' : 's'}. Check them before saving.`);
+  else if (!quiet) toast('Those exercises are already filled in');
+  return added.length;
+}
+function voiceToggle() {
+  const btn = $('[data-act=voice-toggle]'), box = $('#voiceText'), status = $('#voiceStatus');
+  if (!btn || !box) return;
+  if (!Voice.supported) { box.focus(); toast('Use your keyboard’s microphone key to dictate into the box, then tap “Fill in exercises”'); return; }
+  if (Voice.listening()) { Voice.stop(); return; }
+  const before = box.value.trim();
+  const ok = Voice.start({
+    onText: (fin, interim) => {
+      box.value = [before, fin].filter(Boolean).join(', ');
+      status.textContent = interim ? `Hearing: “${interim}”` : 'Listening…';
+    },
+    onEnd: err => {
+      btn.classList.remove('recording');
+      btn.querySelector('span').textContent = 'Speak your sets';
+      if (err === 'not-allowed' || err === 'service-not-allowed') { status.textContent = ''; toast('Microphone blocked. Allow it for this site in your browser settings.', true); return; }
+      if (err === 'no-speech') { status.textContent = 'Didn’t hear anything. Tap the mic to try again.'; return; }
+      if (err === 'network') { status.textContent = ''; toast('Voice needs an internet connection', true); return; }
+      status.textContent = '';
+      if (box.value.trim() !== before) fillFromVoice(true);
+    },
+  });
+  if (!ok) { toast('Couldn’t start the microphone', true); return; }
+  btn.classList.add('recording');
+  btn.querySelector('span').textContent = 'Stop';
+  status.textContent = 'Listening…';
+}
+
+function workoutForm(prefill = {}) {
+  const c = Portal.client;
+  const recent = [...new Map([...c.workouts].sort((a, b) => b.date.localeCompare(a.date)).map(w => [w.name.toLowerCase(), w])).values()].slice(0, 4);
+  const exs = prefill.exercises?.length ? prefill.exercises : [{}, {}, {}];
+  openSheet({
+    title: 'Log workout',
+    wide: true,
+    html: `<form>
+      <datalist id="exerciseList">${myExercises().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      <div class="field-row">
+        <div class="field"><label>Workout name</label><input name="name" value="${esc(prefill.name || '')}" placeholder="e.g. Legs" required></div>
+        <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div>
+      </div>
+      ${!prefill.exercises && recent.length ? `<div class="pick-label">${icon('refresh')}Repeat a recent workout</div>
+      <div class="chips-pick">${recent.map(w => `<button type="button" data-act="repeat-workout" data-id="${esc(w.id)}">${esc(w.name)}</button>`).join('')}</div>`
+      : !prefill.name ? `<div class="chips-pick">${['Legs', 'Upper body', 'Push', 'Pull', 'Full body', 'Cardio'].map(f => `<button type="button" data-act="pick-name" data-val="${f}">${f}</button>`).join('')}</div>` : ''}
+      <div class="voice-box">
+        <div class="voice-top">
+          <button type="button" class="btn ${Voice.supported ? 'btn-primary' : 'btn-secondary'} voice-btn" data-act="voice-toggle">${icon('mic')}<span>${Voice.supported ? 'Speak your sets' : 'Voice not available here'}</span></button>
+          <span class="muted small voice-hint">${Voice.supported ? 'e.g. “Squats 4 by 8 at 60 kilos, then lunges 3 sets of 10”' : 'Tap the box and use your keyboard’s 🎤 dictation instead'}</span>
+        </div>
+        <textarea name="voiceNote" id="voiceText" rows="2" placeholder="What you say appears here. You can also type it, then tap “Fill in exercises”."></textarea>
+        <div class="voice-foot"><span class="muted small" id="voiceStatus"></span>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="voice-parse">${icon('check')}Fill in exercises</button></div>
+      </div>
+      <div class="exercise-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span>${unit()}</span><span></span></div>
+      <div id="exerciseRows">${exs.map(exerciseRow).join('')}</div>
+      <button type="button" class="btn btn-secondary btn-block btn-sm" data-act="add-exercise" style="margin:4px 0 16px">${icon('plus')}Add exercise</button>
+      <div class="field"><label>Notes for your coach</label><input name="notes" placeholder="How did it feel?"></div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save workout</button></div>
+    </form>`,
+    onSubmit: async (d, form) => {
+      const exercises = readExercises(form);
+      if (!exercises.length) { toast('Add at least one exercise', true); return false; }
+      Voice.stop();
+      const w = { id: uid(), date: d.date, name: d.name.trim(), notes: d.notes.trim(), exercises };
+      if (d.voiceNote?.trim()) w.voiceNote = d.voiceNote.trim();
+      await logEntry('workout', w);
+      const prs = prData(Portal.client).events.filter(e => e.workoutId === w.id);
+      toast(prs.length === 1 ? `🏆 New PR! ${prs[0].name} ${fmtLift(prs[0])}` : prs.length > 1 ? `🏆 ${prs.length} new PRs! ${prs.map(e => e.name).join(', ')}` : 'Workout logged 💪');
+      cui.openWorkouts.add(w.id);
+      render({ scroll: false });
+    },
+  });
+}
+
+// ---------- Check-in, measurements, photo ----------
+function checkinForm() {
+  const rate = r => `
+    <div class="rate-field">
+      <div class="rate-top"><label>${r.label}</label><span class="muted small">1 ${r.low} · 5 ${r.high}</span></div>
+      <div class="rate">${[1, 2, 3, 4, 5].map(n => `<label><input type="radio" name="${r.key}" value="${n}"><span>${n}</span></label>`).join('')}</div>
+    </div>`;
+  openSheet({
+    title: 'Weekly check-in',
+    html: `<form>
+      <p class="muted" style="margin:0 0 14px">How was your week? ${esc(coachName())} will see this.</p>
+      <div class="field-row">
+        <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div>
+        <div class="field"><label>Weight (${unit()}, optional)</label><input name="weight" type="number" step="0.1" min="0" inputmode="decimal"></div>
+      </div>
+      ${RATINGS.map(rate).join('')}
+      <div class="field"><label>Wins this week</label><textarea name="wins" placeholder="e.g. Hit my protein every day"></textarea></div>
+      <div class="field"><label>Struggles</label><textarea name="struggles" placeholder="e.g. Late nights at work"></textarea></div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('send')}Send check-in</button></div>
+    </form>`,
+    onSubmit: async d => {
+      const ci = { id: uid(), date: d.date, weight: num(d.weight), wins: d.wins.trim(), struggles: d.struggles.trim() };
+      RATINGS.forEach(r => { ci[r.key] = num(d[r.key]); });
+      if (RATINGS.every(r => ci[r.key] == null) && !ci.wins && !ci.struggles && ci.weight == null) { toast('Fill in at least one rating', true); return false; }
+      await logEntry('checkin', ci);
+      toast(`Check-in sent to ${coachName()} ✓`);
+      render({ scroll: false });
+    },
+  });
+}
+
+function progressForm() {
+  const last = sortedProgress(Portal.client).pop() || {};
+  openSheet({
+    title: 'Add measurements',
+    html: `<form>
+      <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div>
+      <div class="field-row">
+        ${MEASUREMENTS.map(m => `<div class="field"><label>${m.label} (${m.unitKey === 'weight' ? unit() : m.unit})</label>
+          <input name="${m.key}" type="number" step="0.1" min="0" inputmode="decimal" placeholder="${last[m.key] ?? ''}"></div>`).join('')}
+      </div>
+      <p class="muted small" style="margin-top:-4px">Fill in whatever you measured. Grey numbers are your last measurements.</p>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save measurements</button></div>
+    </form>`,
+    onSubmit: async d => {
+      const p = { id: uid(), date: d.date };
+      MEASUREMENTS.forEach(m => { p[m.key] = num(d[m.key]); });
+      if (MEASUREMENTS.every(m => p[m.key] == null)) { toast('Enter at least one measurement', true); return false; }
+      await logEntry('progress', p);
+      toast('Measurements saved');
+      render({ scroll: false });
+    },
+  });
+}
+
+function photoForm() {
+  openSheet({
+    title: 'Progress photo',
+    html: `<form>
+      <p class="muted" style="margin:0 0 14px">Your photo goes privately to ${esc(coachName())} to track your progress. Only your coach can see it.</p>
+      <label class="photo-drop" for="clientPhoto"><span class="preview" id="photoPreview">${icon('camera')}<span>Take or choose a photo</span></span></label>
+      <input id="clientPhoto" name="file" type="file" accept="image/*" hidden required>
+      <div class="field-row" style="margin-top:14px">
+        <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div>
+        <div class="field"><label>Note (optional)</label><input name="note" placeholder="e.g. Front, week 6" maxlength="200"></div>
+      </div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('send')}Send photo</button></div>
+    </form>`,
+    onSubmit: async (d, form) => {
+      const file = form.elements.file.files[0];
+      if (!file) { toast('Choose a photo first', true); return false; }
+      const dataUrl = await readImage(file, 1200, 0.8);
+      const blob = await (await fetch(dataUrl)).blob();
+      const id = uid(), path = `${Portal.data.photoFolder}/c-${id}.jpg`;
+      const { error } = await Portal.sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+      if (error) throw new Error('Photo upload failed: ' + error.message);
+      await logEntry('photo', { id, date: d.date, path, note: d.note.trim() });
+      toast(`Photo sent to ${coachName()} ✓`);
+    },
+  });
+  $('#clientPhoto').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try { $('#photoPreview').innerHTML = `<img src="${await readImage(f, 600, 0.7)}" alt="" style="max-height:220px">`; }
+    catch { toast('Could not read that image', true); }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Interactions
 // ---------------------------------------------------------------------------
 document.addEventListener('click', async e => {
@@ -315,6 +628,19 @@ document.addEventListener('click', async e => {
     card.classList.contains('open') ? cui.openWorkouts.add(el.dataset.id) : cui.openWorkouts.delete(el.dataset.id);
   }
   if (a === 'ics') exportIcs();
+  if (a === 'close-sheet') closeSheet();
+  if (a === 'log-workout') workoutForm({ name: el.dataset.name });
+  if (a === 'repeat-workout') { const w = Portal.client.workouts.find(x => x.id === el.dataset.id); if (w) workoutForm({ name: w.name, exercises: w.exercises }); }
+  if (a === 'log-checkin') checkinForm();
+  if (a === 'log-progress') progressForm();
+  if (a === 'log-photo') photoForm();
+  if (a === 'tick-habit') tickHabit(el.dataset.id);
+  if (a === 'remove') removeEntry(el.dataset.type, el.dataset.id);
+  if (a === 'add-exercise') { $('#exerciseRows').insertAdjacentHTML('beforeend', exerciseRow()); hydrateIcons($('#exerciseRows')); $$('#exerciseRows [name=ex_name]').pop().focus(); }
+  if (a === 'remove-exercise') { const rows = $$('#exerciseRows .exercise-row'); rows.length > 1 ? el.closest('.exercise-row').remove() : rows[0].querySelectorAll('input').forEach(i => (i.value = '')); }
+  if (a === 'pick-name') { const f = $('#sheetBody form'); f.elements.name.value = el.dataset.val; $$('[data-act=pick-name]').forEach(b => b.classList.toggle('on', b === el)); }
+  if (a === 'voice-toggle') voiceToggle();
+  if (a === 'voice-parse') fillFromVoice();
   if (a === 'sign-out') await Portal.sb.auth.signOut();
   if (a === 'show') Screens.show(el.dataset.screen);
   if (a === 'retry') boot();

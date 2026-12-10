@@ -710,7 +710,7 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .client-sessions .title { font-weight: 800; }
 .client-sessions .sub { color: var(--muted); font-size: 14px; }
 .inline-icon { display: inline-block; width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; color: var(--accent); }
-.habit-mini { cursor: default; }
+
 .habit-mini .check { pointer-events: none; }
 .habit-mini .streak { font-size: 14px; padding: 4px 8px; }
 
@@ -721,3 +721,19 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .free-badge { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border-radius: 12px;
   background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); font-size: 14px; font-weight: 600; }
 .free-badge svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.app-badge { font-size: 11px; padding: 2px 7px; vertical-align: 2px; background: var(--surface-2); color: var(--muted); }
+.app-badge svg { width: 12px; height: 12px; }
+
+/* ---------- Client app logging ---------- */
+.client-quick { margin: 18px 0 4px; }
+.client-quick .btn { min-height: 56px; font-size: 15px; position: relative; }
+.due-dot { position: absolute; top: 10px; right: 12px; width: 9px; height: 9px; border-radius: 50%; background: #ffb84d; }
+.due-card { display: flex; gap: 12px; align-items: flex-start; margin-top: 12px; padding: 12px 14px; cursor: pointer; color: #ffb84d; }
+.due-card span { display: flex; flex-direction: column; color: var(--muted); font-size: 14px; }
+.due-card b { color: var(--text); }
+.done-today { display: flex; align-items: center; gap: 6px; color: var(--accent) !important; font-weight: 700; }
+.done-today svg { width: 16px; height: 16px; }
+button.habit-mini { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.habit-mini:active .check { transform: scale(.9); }
+.client-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.client-quick .btn { white-space: normal; line-height: 1.15; padding: 0 10px; }
