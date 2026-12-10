@@ -48,6 +48,8 @@ Each client can have their own Track3D app at **`/client.html`** on your Netlify
 
 **Clients can log their own:** workouts (including by voice: *“squats 4 by 8 at 60 kilos”*, or repeat a recent workout), weekly check-ins, measurements, progress photos (sent privately to you; they can't see stored photos) and daily habit ticks. They can delete workouts they logged themselves. When you open the coach app, or come back to it, everything new is added to the client's record, marked **From app**, and a message tells you what came in (for example *“📲 Sarah logged a workout and checked in”*). Until then, the client already sees their own entries in their app.
 
+**Chat:** you and each client who has the app can message each other. Open **Chat** in the menu (or **Message** on a client's profile). Messages arrive live, with unread counts on the menu and the Home screen, and **Seen** shows when your last message has been read. If you've turned on session alerts in Settings, a new message also pops up as a notification while the coach app is open in the background. Messages are only between you and that client. Nobody else can read them, and they can't be edited or deleted.
+
 **To invite a client:** open their profile and tap **Invite to app**. Check their email, then tap **Create invite link** and send the link by WhatsApp, text, email or copy and paste. The link works once. Tapping it signs them in and asks them to choose a password. After that they sign in with their email and password. The chip on their profile changes from *Invite to app* to *Invited*, then *Using the app*. Tap it to send a new link (for example if they forget their password) or to remove their access.
 
 **One-time setup for invites:**
@@ -69,6 +71,7 @@ Invites only work on the live site, not on `npm start`.
 | Schedule | Book sessions and see them by day. 🔔 sends a client a ready-written reminder by text, WhatsApp or email. **Add to calendar** puts your upcoming sessions in your phone's calendar with an alert before each one |
 | Business | Month by month: money received, packages sold, sessions done and active clients (each compared with last month), a 6-month chart of money received, and a **Needs attention** list (who owes you money, is low on sessions, is due a check-in or has gone quiet). The Home screen shows this month's summary. On a phone, open it from that summary card |
 | Library | **Templates** (save a workout once, load it for any client in one tap; starter templates included) and an **exercise library** (75+ exercises by muscle group, add your own with coaching cues, see every client's best on each exercise). On a phone, open it from Settings or the + button |
+| Chat | Conversations with clients who use the client app: unread counts, live messages and read receipts |
 | Settings | Your name, kg/lb, currency (£/$/€), session alerts and the client reminder message, account and sign out, export/import a backup, reset or delete data |
 
 ## Good to know

@@ -16,6 +16,8 @@ const Cloud = {
   lastLoad: 0,
   urls: new Map(),    // storage path -> { url, exp }
   accounts: new Map(), // client id -> { email, invited_at, joined_at } (client app access)
+  messages: [],        // recent messages with clients, oldest first
+  channel: null,
 
   configured() {
     const c = window.APP_CONFIG || {};
@@ -94,6 +96,48 @@ const Cloud = {
     return [...byClient].map(([c, list]) => ({ client: c, entries: list }));
   },
 
+  // ---------- Messages ----------
+  async loadMessages() {
+    try {
+      const { data, error } = await this.sb.from('messages').select('id,client_id,sender,body,created_at,read_at').order('created_at', { ascending: false }).limit(2000);
+      if (error) throw error;
+      this.messages = data.reverse();
+    } catch (e) { console.info('Messages not set up yet:', e.message || e); this.messages = []; }
+  },
+  thread(clientId) { return this.messages.filter(m => m.client_id === clientId); },
+  unread(clientId) { return this.messages.filter(m => m.sender === 'client' && !m.read_at && (!clientId || m.client_id === clientId)).length; },
+  addMessage(m) {
+    const i = this.messages.findIndex(x => x.id === m.id);
+    if (i >= 0) { this.messages[i] = { ...this.messages[i], ...m }; return false; }
+    this.messages.push(m);
+    return true;
+  },
+  async sendMessage(clientId, body) {
+    const temp = { id: 'tmp-' + uid(), client_id: clientId, sender: 'trainer', body, created_at: new Date().toISOString(), read_at: null, pending: true };
+    this.messages.push(temp);
+    const { data, error } = await this.sb.from('messages').insert({ owner: this.user.id, client_id: clientId, sender: 'trainer', body }).select('id,client_id,sender,body,created_at,read_at').single();
+    this.messages = this.messages.filter(m => m !== temp);
+    if (error) throw new Error(/fetch|network/i.test(error.message) ? 'Not sent: no connection.' : error.message);
+    this.addMessage(data);
+    return data;
+  },
+  async markRead(clientId) {
+    const ids = this.messages.filter(m => m.client_id === clientId && m.sender === 'client' && !m.read_at).map(m => m.id);
+    if (!ids.length) return;
+    const now = new Date().toISOString();
+    this.messages.forEach(m => { if (ids.includes(m.id)) m.read_at = now; });
+    const { error } = await this.sb.from('messages').update({ read_at: now }).in('id', ids);
+    if (error) console.warn('Could not mark messages read', error);
+  },
+  /** Live updates: new messages and read receipts. */
+  listen(onChange) {
+    if (this.channel || !this.sb.channel) return;
+    this.channel = this.sb.channel('messages-' + this.user.id)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: m }) => { if (this.addMessage(m)) onChange(m, 'new'); })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, ({ new: m }) => { this.addMessage(m); onChange(m, 'update'); })
+      .subscribe();
+  },
+
   /** True if this sign-in belongs to a client rather than a trainer. */
   async isClientUser() {
     try {
@@ -105,7 +149,7 @@ const Cloud = {
   /** Load the signed-in user's data. Sets up a new account on first sign-in. */
   async open(user, onStep) {
     this.user = user;
-    const [{ isNew, state }] = await Promise.all([this.loadRemote(), this.loadAccounts()]);
+    const [{ isNew, state }] = await Promise.all([this.loadRemote(), this.loadAccounts(), this.loadMessages()]);
     this.lastLoad = Date.now();
     if (!isNew) {
       Store.state = state;
@@ -134,7 +178,7 @@ const Cloud = {
   /** Re-load from the server (e.g. changes made on another device). */
   async reload() {
     if (!this.user || this.dirty()) return false;
-    const [{ state }] = await Promise.all([this.loadRemote(), this.loadAccounts()]);
+    const [{ state }] = await Promise.all([this.loadRemote(), this.loadAccounts(), this.loadMessages()]);
     if (this.dirty()) return false; // a change was made while loading
     Store.state = state;
     this.synced = this.snapshot(state);
@@ -151,6 +195,8 @@ const Cloud = {
     this.failed = false;
     this.urls.clear();
     this.accounts = new Map();
+    this.messages = [];
+    if (this.channel) { this.sb.removeChannel(this.channel); this.channel = null; }
     Store.state = null;
   },
 
@@ -317,6 +363,7 @@ const Auth = {
       document.getElementById('auth').hidden = true;
       hydrateIcons(document);
       render();
+      Cloud.listen(onMessageEvent);
       if (imported) toast(`Moved ${imported} client${imported === 1 ? '' : 's'} from this browser to your account`);
       else announceClientEntries(fromClients);
     } catch (e) {

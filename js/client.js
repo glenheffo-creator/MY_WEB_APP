@@ -40,6 +40,48 @@ const Portal = {
     };
   },
   get client() { return Store.state?.clients[0]; },
+
+  // ---------- Messages ----------
+  messages: [],
+  channel: null,
+  async loadMessages() {
+    try {
+      const { data, error } = await this.sb.from('messages').select('id,client_id,sender,body,created_at,read_at').order('created_at', { ascending: false }).limit(500);
+      if (error) throw error;
+      this.messages = data.reverse();
+    } catch (e) { console.info('Messages not available:', e.message || e); this.messages = []; }
+  },
+  unread() { return this.messages.filter(m => m.sender === 'trainer' && !m.read_at).length; },
+  addMessage(m) {
+    const i = this.messages.findIndex(x => x.id === m.id);
+    if (i >= 0) { this.messages[i] = { ...this.messages[i], ...m }; return false; }
+    this.messages.push(m);
+    return true;
+  },
+  async send(body) {
+    const temp = { id: 'tmp-' + uid(), sender: 'client', body, created_at: new Date().toISOString(), pending: true };
+    this.messages.push(temp);
+    const { data, error } = await this.sb.from('messages').insert({ owner: this.data.owner, client_id: this.client.id, sender: 'client', body })
+      .select('id,client_id,sender,body,created_at,read_at').single();
+    this.messages = this.messages.filter(m => m !== temp);
+    if (error) throw new Error(/fetch|network/i.test(error.message) ? 'Not sent: no connection.' : error.message);
+    this.addMessage(data);
+  },
+  async markRead() {
+    const ids = this.messages.filter(m => m.sender === 'trainer' && !m.read_at).map(m => m.id);
+    if (!ids.length) return;
+    const now = new Date().toISOString();
+    this.messages.forEach(m => { if (ids.includes(m.id)) m.read_at = now; });
+    const { error } = await this.sb.from('messages').update({ read_at: now }).in('id', ids);
+    if (error) console.warn(error);
+  },
+  listen(onChange) {
+    if (this.channel || !this.sb.channel) return;
+    this.channel = this.sb.channel('client-messages')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, ({ new: m }) => { if (this.addMessage(m)) onChange(m, 'new'); })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, ({ new: m }) => { this.addMessage(m); onChange(m, 'update'); })
+      .subscribe();
+  },
 };
 
 const cui = { metric: 'weight', openWorkouts: new Set(), allPRs: false };
@@ -65,16 +107,69 @@ const page = () => location.hash.replace(/^#\/?/, '').split('/')[0] || 'today';
 function render({ scroll = true } = {}) {
   if (!Portal.client) return;
   const p = page();
-  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === p));
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (p === 'sessions' ? 'today' : p)));
   const view = $('#view');
   view.classList.remove('view'); void view.offsetWidth; view.classList.add('view');
-  view.innerHTML = ({ plan: pagePlan, progress: pageProgress, sessions: pageSessions, account: pageAccount }[p] || pageToday)();
+  view.innerHTML = ({ plan: pagePlan, progress: pageProgress, sessions: pageSessions, account: pageAccount, chat: pageChat }[p] || pageToday)();
   hydrateIcons(view);
   if (scroll) window.scrollTo({ top: 0 });
   requestAnimationFrame(() => $$('.bar > i[data-w], .goal-bar > i[data-w]', view).forEach(b => (b.style.width = b.dataset.w)));
   drawChart();
+  if (p === 'chat') { scrollChatToEnd(); if (!document.hidden && Portal.unread()) Portal.markRead().then(updateChatBadge); }
+  updateChatBadge();
 }
 window.addEventListener('hashchange', () => render());
+
+// ---------------------------------------------------------------------------
+// Chat with the coach
+// ---------------------------------------------------------------------------
+function updateChatBadge() { const n = Portal.unread(); $('#chatBadge').textContent = n ? (n > 99 ? '99+' : n) : ''; }
+function pageChat() {
+  return `
+  <div class="chat-head">
+    ${avatar({ name: coachName() === 'your coach' ? 'Coach' : coachName(), hue: 75 })}
+    <div class="grow"><div class="title">${esc(coachName() === 'your coach' ? 'Your coach' : coachName())}</div><div class="sub">Your coach</div></div>
+  </div>
+  <div class="chat-thread" id="chatThread">${chatThreadHTML(Portal.messages, 'client', `Questions about your plan? Send ${coachName()} a message.`)}</div>
+  ${chatComposerHTML('Message your coach…')}`;
+}
+function redrawThread(smooth = true) {
+  const el = $('#chatThread');
+  if (!el) return;
+  el.innerHTML = chatThreadHTML(Portal.messages, 'client', `Questions about your plan? Send ${coachName()} a message.`);
+  scrollChatToEnd(smooth);
+}
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('[data-chat-form]');
+  if (!form) return;
+  e.preventDefault();
+  const box = form.elements.body, body = box.value.trim();
+  if (!body) return;
+  box.value = ''; box.style.height = '';
+  const sending = Portal.send(body);
+  redrawThread();
+  try { await sending; } catch (err) { toast(err.message, true); if (!box.value) box.value = body; }
+  redrawThread();
+  box.focus();
+});
+function onMessageEvent(m, kind) {
+  const onChat = page() === 'chat' && !document.hidden;
+  if (kind === 'new' && m.sender === 'trainer') {
+    if (onChat) Portal.markRead().then(updateChatBadge);
+    else toast(`💬 ${coachName() === 'your coach' ? 'Your coach' : coachName()}: ${m.body.length > 60 ? m.body.slice(0, 60) + '…' : m.body}`);
+  }
+  if (page() === 'chat') redrawThread();
+  else if (page() === 'today' && !$('#sheet').classList.contains('open')) render({ scroll: false });
+  updateChatBadge();
+}
+setInterval(async () => {
+  if (!Portal.client || document.hidden || page() !== 'chat') return;
+  const before = Portal.messages.map(m => m.id + (m.read_at || '')).join();
+  await Portal.loadMessages();
+  if (Portal.messages.map(m => m.id + (m.read_at || '')).join() === before) return;
+  redrawThread();
+  if (Portal.unread()) Portal.markRead().then(updateChatBadge);
+}, 20000);
 
 // ---------------------------------------------------------------------------
 // Pages
@@ -104,6 +199,7 @@ function pageToday() {
     <button class="btn btn-secondary" data-act="log-progress">${icon('ruler')}Measurements</button>
     <button class="btn btn-secondary" data-act="log-photo">${icon('camera')}Photo</button>
   </div>
+  ${Portal.unread() ? `<a class="card due-card msg-card" href="#/chat">${icon('chat')}<span><b>${Portal.unread()} new message${Portal.unread() === 1 ? '' : 's'} from ${esc(coachName())}</b>Tap to read and reply</span></a>` : ''}
   ${checkinStatus(c).due ? `<div class="card due-card" data-act="log-checkin">${icon('smile')}<span><b>Weekly check-in due</b>${checkinStatus(c).last ? `Last one ${checkinStatus(c).days} days ago. ` : ''}Tell ${esc(coachName())} how your week went.</span></div>` : ''}
 
   ${!rest ? `
@@ -113,7 +209,7 @@ function pageToday() {
 
   <div class="grid grid-md-2" style="gap:0 24px">
     <div>
-      <div class="section-title">Sessions</div>
+      <div class="section-title">Sessions <a class="muted small" href="#/sessions" style="text-decoration:none">See all</a></div>
       <div class="card client-sessions">
         ${next ? `<div class="row-icon paid">${icon('calendar')}</div><div class="grow"><div class="title">${relDay(next.date) === 'Today' ? 'Today' : esc(fmtDay(next.date))} at ${esc(next.time)}</div><div class="sub">${esc(next.type || 'Session')} · ${next.duration || 60} min</div></div>`
           : `<div class="row-icon">${icon('calendar')}</div><div class="grow"><div class="title">No session booked</div><div class="sub">Ask ${esc(coachName())} to book your next one</div></div>`}
@@ -677,7 +773,7 @@ document.addEventListener('submit', async e => {
 // Pick up changes from the coach when the app comes back into view
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden || !Portal.client || Date.now() - Portal.lastLoad < 30000) return;
-  try { if (await Portal.load()) render({ scroll: false }); } catch (err) { console.warn(err); }
+  try { const [d] = await Promise.all([Portal.load(), Portal.loadMessages()]); if (d) render({ scroll: false }); } catch (err) { console.warn(err); }
 });
 
 // ---------------------------------------------------------------------------
@@ -728,13 +824,14 @@ async function enter(user, justJoined = false) {
   Portal.user = user;
   Screens.show('loading', 'Loading your plan…');
   let data;
-  try { data = await Portal.load(); } catch (e) { console.error(e); return Screens.show('failed', e.message || String(e)); }
+  try { [data] = await Promise.all([Portal.load(), Portal.loadMessages()]); } catch (e) { console.error(e); return Screens.show('failed', e.message || String(e)); }
   if (!data) return Screens.show('notClient');
   if (!data.joined) return Screens.show('setup');
   Screens.hide();
   hydrateIcons(document);
-  if (!location.hash || !['today', 'plan', 'progress', 'sessions', 'account'].includes(page())) history.replaceState(null, '', '#/today');
+  if (!location.hash || !['today', 'plan', 'progress', 'sessions', 'account', 'chat'].includes(page())) history.replaceState(null, '', '#/today');
   render();
+  Portal.listen(onMessageEvent);
   if (justJoined) toast(`You're all set, ${first()}! 💪`);
 }
 
@@ -744,7 +841,7 @@ async function boot() {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   const linkError = params.get('error_description');
   Portal.sb.auth.onAuthStateChange(event => {
-    if (event === 'SIGNED_OUT') { Store.state = null; Portal.data = null; history.replaceState(null, '', location.pathname); Screens.show('signin'); }
+    if (event === 'SIGNED_OUT') { Store.state = null; Portal.data = null; Portal.messages = []; if (Portal.channel) { Portal.sb.removeChannel(Portal.channel); Portal.channel = null; } history.replaceState(null, '', location.pathname); Screens.show('signin'); }
   });
   Screens.show('loading', 'Loading…');
   const { data: { session } } = await Portal.sb.auth.getSession();

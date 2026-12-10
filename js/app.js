@@ -110,7 +110,7 @@ function render({ scroll = true, quiet = false } = {}) {
   if (!Store.state) return; // not signed in yet
   const { page, id } = route();
   const view = $('#view');
-  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : matchMedia('(min-width: 900px)').matches ? page : page === 'library' ? 'settings' : page === 'business' ? 'home' : page)));
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : page === 'chat' ? 'messages' : matchMedia('(min-width: 900px)').matches ? page : page === 'library' ? 'settings' : page === 'business' ? 'home' : page)));
 
   let html;
   switch (page) {
@@ -126,6 +126,13 @@ function render({ scroll = true, quiet = false } = {}) {
     case 'settings': html = pageSettings(); break;
     case 'library': html = pageLibrary(); break;
     case 'business': html = pageBusiness(); break;
+    case 'messages': html = pageMessages(); break;
+    case 'chat': {
+      const c = Store.client(id);
+      if (!c) { location.hash = '#/messages'; return; }
+      html = pageChat(c);
+      break;
+    }
     default: html = pageHome();
   }
 
@@ -158,6 +165,11 @@ function afterRender(root) {
   drawChart();
   drawWellChart();
   drawRevenueChart();
+  updateChatBadge();
+  if (route().page === 'chat') {
+    scrollChatToEnd();
+    if (!document.hidden && Cloud.unread(route().id)) Cloud.markRead(route().id).then(updateChatBadge);
+  }
 }
 
 window.addEventListener('hashchange', () => { ui.navigated = true; closeSheet(); render(); });
@@ -194,6 +206,7 @@ function pageHome() {
     <button class="btn btn-primary" data-action="add-client">${icon('plus')}Add client</button>
     <button class="btn btn-secondary" data-action="log-workout">${icon('dumbbell')}Log workout</button>
   </div>
+  ${homeMessages()}
 
   <div class="section-title">This week</div>
   <div class="grid grid-4 stagger">
@@ -227,6 +240,14 @@ function pageHome() {
       </div>
     </div>
   </div>`;
+}
+
+function homeMessages() {
+  const n = Cloud.unread();
+  if (!n) return '';
+  const from = [...new Set(Cloud.messages.filter(m => m.sender === 'client' && !m.read_at).map(m => m.client_id))].map(id => Store.client(id)).filter(Boolean);
+  const href = from.length === 1 ? `#/chat/${from[0].id}` : '#/messages';
+  return `<a class="card due-card msg-card" href="${href}">${icon('chat')}<span><b>${n} unread message${n === 1 ? '' : 's'}</b>From ${esc(from.map(c => c.name.split(' ')[0]).join(', '))}</span></a>`;
 }
 
 function homeBusinessCard() {
@@ -344,6 +365,7 @@ function pageClient(c) {
       <div class="profile-chips">
         ${c.phone ? `<a class="chip" href="tel:${esc(c.phone)}">${icon('phone')}${esc(c.phone)}</a>` : ''}
         ${clientAppChip(c)}
+        ${Cloud.accounts.get(c.id) ? `<a class="chip app-chip" href="#/chat/${c.id}">${icon('chat')}Message${Cloud.unread(c.id) ? ` <span class="unread-count" style="min-width:18px;height:18px;font-size:11px">${Cloud.unread(c.id)}</span>` : ''}</a>` : ''}
       </div>
     </div>
   </div>
@@ -1732,6 +1754,102 @@ function sessionForm(date, clientId) {
     },
   });
 }
+
+// ---------- Messages ----------
+function updateChatBadge() {
+  const b = $('#chatBadge');
+  if (!b) return;
+  const n = Cloud.unread();
+  b.textContent = n ? (n > 99 ? '99+' : n) : '';
+}
+
+function pageMessages() {
+  const last = new Map();
+  Cloud.messages.forEach(m => last.set(m.client_id, m));
+  const ids = new Set([...Cloud.accounts.keys(), ...last.keys()]);
+  const list = [...ids].map(id => Store.client(id)).filter(Boolean)
+    .sort((a, b) => (last.get(b.id)?.created_at || '').localeCompare(last.get(a.id)?.created_at || '') || a.name.localeCompare(b.name));
+  const others = Store.clients.filter(c => !ids.has(c.id)).length;
+  return `
+  <div class="page-head"><div><div class="eyebrow">${Cloud.unread() ? `${Cloud.unread()} unread` : 'Messages'}</div><h1 class="page-title">Chat</h1></div></div>
+  <div class="list stagger">
+    ${list.length ? list.map((c, i) => {
+      const m = last.get(c.id), n = Cloud.unread(c.id);
+      return `<a class="card row convo ${n ? 'unread' : ''}" href="#/chat/${c.id}" style="--i:${Math.min(i, 8)}">
+        ${avatar(c)}
+        <div class="grow"><div class="title"><span>${esc(c.name)}</span>${m ? `<small>${chatWhen(m.created_at)}</small>` : ''}</div>
+          <div class="preview">${m ? `${m.sender === 'trainer' ? 'You: ' : ''}${esc(m.body)}` : Cloud.accounts.get(c.id)?.joined_at ? 'Say hello 👋' : 'Invited to the app'}</div></div>
+        ${n ? `<span class="unread-count">${n}</span>` : ''}
+      </a>`;
+    }).join('') : empty('chat', 'No conversations yet', 'Invite a client to the app from their profile, then message them here.')}
+  </div>
+  ${others && list.length ? `<p class="muted small" style="margin:14px 2px">${others} client${others === 1 ? '' : 's'} not in the app yet. Invite them from their profile to message them.</p>` : ''}`;
+}
+
+function pageChat(c) {
+  const acc = Cloud.accounts.get(c.id);
+  return `
+  <div class="chat-head">
+    <a class="icon-btn" href="#/messages" aria-label="Back to chats">${icon('back')}</a>
+    <a href="#/client/${c.id}" style="display:contents;color:inherit;text-decoration:none">${avatar(c)}
+      <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${acc?.joined_at ? 'Using the Track3D app' : acc ? 'Invited, not joined yet' : 'Not in the app'}</div></div></a>
+  </div>
+  <div class="chat-thread" id="chatThread">${chatThreadHTML(Cloud.thread(c.id), 'trainer', `Messages with ${c.name.split(' ')[0]} appear here.`)}</div>
+  ${acc ? chatComposerHTML(`Message ${c.name.split(' ')[0]}…`)
+    : `<div class="card app-status warn">${icon('phoneApp')}<span><b>${esc(c.name.split(' ')[0])} isn't in the app yet</b>Invite them so you can message each other.</span></div>
+       <button class="btn btn-primary btn-block" data-action="client-app" data-id="${c.id}">${icon('phoneApp')}Invite to app</button>`}`;
+}
+
+function redrawThread(smooth = true) {
+  const el = $('#chatThread');
+  if (!el || route().page !== 'chat') return;
+  const c = Store.client(route().id);
+  el.innerHTML = chatThreadHTML(Cloud.thread(c.id), 'trainer', `Messages with ${c.name.split(' ')[0]} appear here.`);
+  scrollChatToEnd(smooth);
+}
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('[data-chat-form]');
+  if (!form || route().page !== 'chat') return;
+  e.preventDefault();
+  const box = form.elements.body, body = box.value.trim(), clientId = route().id;
+  if (!body) return;
+  box.value = ''; box.style.height = '';
+  const send = Cloud.sendMessage(clientId, body);
+  redrawThread();
+  try { await send; } catch (err) { toast(err.message, true); if (!box.value) box.value = body; }
+  redrawThread();
+  box.focus();
+});
+
+/** A message arrived or was read (live). */
+function onMessageEvent(m, kind) {
+  const p = route();
+  const c = Store.client(m.client_id);
+  if (kind === 'new' && m.sender === 'client' && c) {
+    if (p.page === 'chat' && p.id === m.client_id && !document.hidden) Cloud.markRead(m.client_id).then(updateChatBadge);
+    else {
+      toast(`💬 ${c.name.split(' ')[0]}: ${m.body.length > 60 ? m.body.slice(0, 60) + '…' : m.body}`);
+      if (systemAlerts() && (document.hidden || !document.hasFocus())) {
+        try { new Notification(`${c.name} · Track3D`, { body: m.body, tag: 'msg-' + m.client_id, icon: 'icon.svg' }); } catch {}
+      }
+    }
+  }
+  if (p.page === 'chat' && p.id === m.client_id) redrawThread();
+  else if (['messages', 'home'].includes(p.page) && !$('#sheet').classList.contains('open')) refresh();
+  updateChatBadge();
+}
+
+// While a chat is open, check for new messages now and then (in case live updates are off)
+setInterval(async () => {
+  if (!Cloud.user || document.hidden || !['chat', 'messages'].includes(route().page)) return;
+  const before = Cloud.messages.map(m => m.id + (m.read_at || '')).join();
+  await Cloud.loadMessages();
+  if (Cloud.messages.map(m => m.id + (m.read_at || '')).join() === before) return;
+  route().page === 'chat' ? redrawThread() : refresh();
+  if (route().page === 'chat' && Cloud.unread(route().id)) Cloud.markRead(route().id);
+  updateChatBadge();
+}, 20000);
 
 // ---------- Client app access ----------
 function clientAppChip(c) {

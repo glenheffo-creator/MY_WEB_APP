@@ -150,6 +150,7 @@ begin
     'entries', (select coalesce(jsonb_agg(jsonb_build_object('kind', e.kind, 'data', e.data) order by e.created_at), '[]'::jsonb)
                 from public.client_entries e where e.owner = acc.owner and e.client_id = acc.client_id),
     'photoFolder', acc.owner::text || '/' || acc.client_id,
+    'owner', acc.owner,
     'sessions', sess,
     'trainer', coalesce(trainer, '{}'::jsonb),
     'sessionsLeft', case when since is null then null else bought - used end,
@@ -231,3 +232,74 @@ create policy "client uploads photos" on storage.objects for insert to authentic
                 and split_part(name, '/', 1) = a.owner::text
                 and split_part(name, '/', 2) = a.client_id)
 );
+
+-- ===========================================================================
+-- Messages between a trainer and their clients (who have app access).
+-- ===========================================================================
+create table if not exists public.messages (
+  id         uuid primary key default gen_random_uuid(),
+  owner      uuid not null references auth.users (id) on delete cascade,
+  client_id  text not null,
+  sender     text not null check (sender in ('trainer', 'client')),
+  body       text not null check (char_length(btrim(body)) between 1 and 2000),
+  created_at timestamptz not null default now(),
+  read_at    timestamptz,
+  foreign key (owner, client_id) references public.clients (owner, id) on delete cascade
+);
+create index if not exists messages_thread on public.messages (owner, client_id, created_at desc);
+alter table public.messages enable row level security;
+revoke all on public.messages from anon, authenticated;
+grant select on public.messages to authenticated;
+grant insert (owner, client_id, sender, body) on public.messages to authenticated;
+grant update (read_at) on public.messages to authenticated;
+
+-- True when the signed-in client is linked to this trainer's client.
+create or replace function public.is_my_client_link(p_owner uuid, p_client text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.client_accounts where user_id = auth.uid() and owner = p_owner and client_id = p_client);
+$$;
+revoke all on function public.is_my_client_link(uuid, text) from public, anon;
+grant execute on function public.is_my_client_link(uuid, text) to authenticated;
+
+drop policy if exists "trainer reads messages"  on public.messages;
+drop policy if exists "client reads messages"   on public.messages;
+drop policy if exists "trainer sends messages"  on public.messages;
+drop policy if exists "client sends messages"   on public.messages;
+drop policy if exists "trainer marks read"      on public.messages;
+drop policy if exists "client marks read"       on public.messages;
+create policy "trainer reads messages" on public.messages for select to authenticated using (owner = auth.uid());
+create policy "client reads messages"  on public.messages for select to authenticated using (public.is_my_client_link(owner, client_id));
+create policy "trainer sends messages" on public.messages for insert to authenticated
+  with check (owner = auth.uid() and sender = 'trainer' and not public.is_client_user());
+create policy "client sends messages"  on public.messages for insert to authenticated
+  with check (sender = 'client' and public.is_my_client_link(owner, client_id));
+create policy "trainer marks read" on public.messages for update to authenticated
+  using (owner = auth.uid() and sender = 'client') with check (owner = auth.uid() and sender = 'client');
+create policy "client marks read"  on public.messages for update to authenticated
+  using (sender = 'trainer' and public.is_my_client_link(owner, client_id)) with check (sender = 'trainer' and public.is_my_client_link(owner, client_id));
+
+-- At most 200 messages an hour from each side of a conversation.
+create or replace function public.messages_limit() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if (select count(*) from public.messages
+      where owner = new.owner and client_id = new.client_id and sender = new.sender
+        and created_at > now() - interval '1 hour') >= 200 then
+    raise exception 'Too many messages. Try again later.';
+  end if;
+  new.created_at := now();
+  new.read_at := null;
+  return new;
+end;
+$$;
+drop trigger if exists messages_limit on public.messages;
+create trigger messages_limit before insert on public.messages for each row execute function public.messages_limit();
+
+-- Live updates (Supabase Realtime). Skipped where Realtime isn't available.
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'messages') then
+    alter publication supabase_realtime add table public.messages;
+  end if;
+end $$;

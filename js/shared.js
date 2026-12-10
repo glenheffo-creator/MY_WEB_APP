@@ -272,3 +272,56 @@ function entrySummary(entries) {
     plural('habit', 'ticked a habit', 'ticked # habits'),
   ].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1') || 'made changes';
 }
+
+// ---------------------------------------------------------------------------
+// Messages (shared by the coach and client apps)
+// ---------------------------------------------------------------------------
+const chatTime = iso => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function chatDayLabel(iso) {
+  const day = isoDate(new Date(iso)), rel = relDay(day);
+  return rel === 'Today' || rel === 'Yesterday' ? rel : fmtLong(day);
+}
+/** Short "time ago" for conversation lists. */
+function chatWhen(iso) {
+  const day = isoDate(new Date(iso));
+  if (day === today()) return chatTime(iso);
+  if (relDay(day) === 'Yesterday') return 'Yesterday';
+  return fmtShort(day);
+}
+/** Message bubbles, oldest first, with day dividers. `me` is 'trainer' or 'client'. */
+function chatThreadHTML(list, me, emptyText) {
+  if (!list.length) return `<div class="chat-empty">${icon('send')}<p>${esc(emptyText)}</p></div>`;
+  const lastMine = [...list].reverse().find(m => m.sender === me);
+  let day = '';
+  return list.map((m, i) => {
+    const d = isoDate(new Date(m.created_at));
+    const divider = d !== day ? `<div class="chat-day">${esc(chatDayLabel(m.created_at))}</div>` : '';
+    day = d;
+    const next = list[i + 1];
+    const tail = !next || next.sender !== m.sender || isoDate(new Date(next.created_at)) !== d;
+    const mine = m.sender === me;
+    return `${divider}<div class="bubble ${mine ? 'mine' : 'theirs'} ${tail ? 'tail' : ''} ${m.pending ? 'pending' : ''}" data-id="${esc(m.id)}">
+      <div class="bubble-text">${esc(m.body)}</div>
+      <div class="bubble-meta">${m.pending ? 'Sending…' : chatTime(m.created_at)}${mine && m === lastMine && m.read_at ? ' · Seen' : ''}</div></div>`;
+  }).join('');
+}
+function chatComposerHTML(placeholder) {
+  return `<form class="chat-composer" data-chat-form>
+    <textarea name="body" rows="1" maxlength="2000" placeholder="${esc(placeholder)}" aria-label="Message" required></textarea>
+    <button class="chat-send" type="submit" aria-label="Send">${icon('send')}</button>
+  </form>`;
+}
+/** Grow the box with its text; Enter sends on a computer, Shift+Enter adds a line. */
+document.addEventListener('input', e => {
+  if (!e.target.matches('.chat-composer textarea')) return;
+  e.target.style.height = 'auto';
+  e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px';
+});
+document.addEventListener('keydown', e => {
+  if (!e.target.matches('.chat-composer textarea') || e.key !== 'Enter' || e.shiftKey || matchMedia('(pointer: coarse)').matches) return;
+  e.preventDefault();
+  e.target.form.requestSubmit();
+});
+function scrollChatToEnd(smooth = false) {
+  requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }));
+}
