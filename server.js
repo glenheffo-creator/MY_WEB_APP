@@ -16,7 +16,7 @@ const TYPES = {
   '.ico': 'image/x-icon',
   '.sql': 'text/plain; charset=utf-8',
 };
-const PUBLIC = new Set(['index.html', 'manifest.webmanifest', 'icon.svg', path.join('supabase', 'schema.sql')]);
+const PUBLIC = new Set(['index.html', 'client.html', 'manifest.webmanifest', 'client.webmanifest', 'icon.svg', path.join('supabase', 'schema.sql')]);
 
 http.createServer((req, res) => {
   let urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);

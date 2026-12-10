@@ -691,3 +691,25 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .exercise-row.flash { animation: rowFlash 1.2s var(--ease); border-radius: 12px; }
 @keyframes rowFlash { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
 @media (max-width: 520px) { .voice-top { flex-direction: column; align-items: stretch; } .voice-hint { text-align: center; } }
+
+/* ---------- Client app access (trainer side) ---------- */
+.profile-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.app-chip { border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; }
+.app-chip:not(.accent):not(.warn) { background: var(--surface-2); color: var(--text); }
+.app-status { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; margin-bottom: 14px; color: var(--accent); }
+.app-status.warn { color: #ffb84d; }
+.app-status span { display: flex; flex-direction: column; color: var(--muted); font-size: 14px; }
+.app-status b { color: var(--text); }
+
+/* ---------- Client app ---------- */
+.client-app .nav-item { min-width: 0; }
+.today-plan .title { font-size: 20px; font-weight: 900; }
+.today-plan p { margin: 6px 0 0; color: var(--muted); }
+.client-sessions { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.client-sessions .grow { flex: 1; min-width: 0; }
+.client-sessions .title { font-weight: 800; }
+.client-sessions .sub { color: var(--muted); font-size: 14px; }
+.inline-icon { display: inline-block; width: 15px; height: 15px; vertical-align: -3px; margin-right: 5px; color: var(--accent); }
+.habit-mini { cursor: default; }
+.habit-mini .check { pointer-events: none; }
+.habit-mini .streak { font-size: 14px; padding: 4px 8px; }

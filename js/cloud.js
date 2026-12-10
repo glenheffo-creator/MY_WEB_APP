@@ -15,6 +15,7 @@ const Cloud = {
   failed: false,
   lastLoad: 0,
   urls: new Map(),    // storage path -> { url, exp }
+  accounts: new Map(), // client id -> { email, invited_at, joined_at } (client app access)
 
   configured() {
     const c = window.APP_CONFIG || {};
@@ -57,10 +58,27 @@ const Cloud = {
     };
   },
 
+  /** Which clients have access to the client app. Optional: missing before the client-app database step. */
+  async loadAccounts() {
+    try {
+      const { data, error } = await this.sb.from('client_accounts').select('client_id,email,invited_at,joined_at');
+      if (error) throw error;
+      this.accounts = new Map(data.map(a => [a.client_id, a]));
+    } catch (e) { console.info('Client app not set up yet:', e.message || e); this.accounts = new Map(); }
+  },
+
+  /** True if this sign-in belongs to a client rather than a trainer. */
+  async isClientUser() {
+    try {
+      const { data, error } = await this.sb.rpc('is_client_user');
+      return !error && data === true;
+    } catch { return false; }
+  },
+
   /** Load the signed-in user's data. Sets up a new account on first sign-in. */
   async open(user, onStep) {
     this.user = user;
-    const { isNew, state } = await this.loadRemote();
+    const [{ isNew, state }] = await Promise.all([this.loadRemote(), this.loadAccounts()]);
     this.lastLoad = Date.now();
     if (!isNew) {
       Store.state = state;
@@ -87,7 +105,7 @@ const Cloud = {
   /** Re-load from the server (e.g. changes made on another device). */
   async reload() {
     if (!this.user || this.dirty()) return false;
-    const { state } = await this.loadRemote();
+    const [{ state }] = await Promise.all([this.loadRemote(), this.loadAccounts()]);
     if (this.dirty()) return false; // a change was made while loading
     Store.state = state;
     this.synced = this.snapshot(state);
@@ -102,6 +120,7 @@ const Cloud = {
     this.synced = null;
     this.failed = false;
     this.urls.clear();
+    this.accounts = new Map();
     Store.state = null;
   },
 
@@ -252,6 +271,8 @@ const Auth = {
 
   async enter(user) {
     this.show('loading', 'Loading your clients…');
+    // Clients who sign in here are sent to their own app
+    if (await Cloud.isClientUser()) { location.replace('client.html'); return; }
     try {
       const { imported } = await Cloud.open(user, msg => this.show('loading', msg));
       document.body.classList.remove('signed-out');

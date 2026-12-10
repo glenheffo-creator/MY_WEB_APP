@@ -42,6 +42,21 @@ The live app is hosted on Netlify and connected to this GitHub repo. **Every pus
 
 To set it up again: Netlify → **Add new site → Import an existing project → GitHub → MY_WEB_APP → Deploy**. Then in Supabase, go to **Authentication → URL Configuration** and put the Netlify address in **Site URL** and **Redirect URLs**.
 
+## Client app
+
+Each client can have their own Track3D app at **`/client.html`** on your Netlify address. It shows their plan, training week, meal plan, workouts, personal bests, goals, habits, check-ins, progress charts, upcoming sessions and **sessions left** on their package. It never shows your coach notes, prices, payments, photos or their contact details.
+
+**To invite a client:** open their profile and tap **Invite to app**. Check their email, then tap **Create invite link** and send the link by WhatsApp, text, email or copy and paste. The link works once. Tapping it signs them in and asks them to choose a password. After that they sign in with their email and password. The chip on their profile changes from *Invite to app* to *Invited*, then *Using the app*. Tap it to send a new link (for example if they forget their password) or to remove their access.
+
+**One-time setup for invites:**
+1. In Supabase, open **SQL Editor** and run the latest [`supabase/schema.sql`](supabase/schema.sql) again. It is safe to re-run.
+2. In Supabase, go to **Project Settings → API Keys** and copy the **secret** key (`service_role`). Keep it secret: it never goes in the app's code.
+3. In Netlify, go to **Site configuration → Environment variables** and add `SUPABASE_URL` (your project URL, the same as in `js/config.js`) and `SUPABASE_SERVICE_ROLE_KEY` (the secret key). Then redeploy (**Deploys → Trigger deploy**).
+4. In Supabase, go to **Authentication → URL Configuration** and add `https://YOUR-SITE.netlify.app/**` to **Redirect URLs**.
+5. Optional: in **Authentication → Providers → Email**, set **Email OTP Expiration** to 86400 (24 hours) so links last a day.
+
+Invites only work on the live site, not on `npm start`.
+
 ## Pages
 
 | Page | What it does |
@@ -66,11 +81,15 @@ To set it up again: Netlify → **Add new site → Import an existing project �
 
 ```
 index.html          App shell and bottom navigation
+client.html         Client app (clients' own view)
 css/styles.css      Dark theme, accent colour (--accent), animations, responsive layout
 js/config.js        Your Supabase project URL and public key
 js/cloud.js         Sign-in, loading/saving to Supabase, photo storage
 js/store.js         Data model and example data
+js/shared.js        Helpers shared by both apps (formatting, PRs, goals, habits…)
 js/app.js           Pages, forms, routing and interactions
+js/client.js        Client app pages and sign-in
+netlify/functions/  Invite-link helper (runs on Netlify, holds the secret key)
 js/voice.js         Voice logging: speech to text, and text to sets/reps/weight
 js/chart.js         Progress line chart
 js/icons.js         Icon set

@@ -1,0 +1,432 @@
+// ---------------------------------------------------------------------------
+// Track3D client app: a client's own view of their plan and progress.
+// Data comes from the client_portal() database function, which only returns
+// what the client may see (no coach notes, prices or payments).
+// ---------------------------------------------------------------------------
+const Portal = {
+  sb: null,
+  data: null,
+  lastLoad: 0,
+  configured() {
+    const c = window.APP_CONFIG || {};
+    return !!(c.supabaseUrl && c.supabaseAnonKey && window.supabase);
+  },
+  init() {
+    const c = window.APP_CONFIG;
+    this.sb = window.supabase.createClient(c.supabaseUrl, c.supabaseAnonKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    });
+  },
+  async load() {
+    const { data, error } = await this.sb.rpc('client_portal');
+    if (error) throw error;
+    this.data = data;
+    this.lastLoad = Date.now();
+    if (data) this.apply(data);
+    return data;
+  },
+  /** Fills Store.state so the shared helpers (PRs, goals, habits…) work unchanged. */
+  apply(p) {
+    const c = {
+      workouts: [], progress: [], checkins: [], habits: [], goals: [], mealPlan: [], gymPlan: {}, hue: 200,
+      ...p.client,
+    };
+    Store.state = {
+      settings: { unit: p.trainer?.unit || 'kg', trainerName: p.trainer?.name || '', currency: '£' },
+      clients: [c],
+      sessions: (p.sessions || []).map(s => ({ ...s, clientId: c.id })),
+    };
+  },
+  get client() { return Store.state?.clients[0]; },
+};
+
+const cui = { metric: 'weight', openWorkouts: new Set(), allPRs: false };
+
+// ---------- Small UI helpers ----------
+let toastTimer;
+function toast(msg, error = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('error', error);
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), error ? 4200 : 2400);
+}
+const coachName = () => (Store.settings.trainerName && Store.settings.trainerName !== 'Coach' ? Store.settings.trainerName : 'your coach');
+const first = () => (Portal.client?.name || '').split(' ')[0] || 'there';
+const upcoming = () => Store.sessions.filter(s => !s.done && s.date >= today()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+const page = () => location.hash.replace(/^#\/?/, '').split('/')[0] || 'today';
+function render({ scroll = true } = {}) {
+  if (!Portal.client) return;
+  const p = page();
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === p));
+  const view = $('#view');
+  view.classList.remove('view'); void view.offsetWidth; view.classList.add('view');
+  view.innerHTML = ({ plan: pagePlan, progress: pageProgress, sessions: pageSessions, account: pageAccount }[p] || pageToday)();
+  hydrateIcons(view);
+  if (scroll) window.scrollTo({ top: 0 });
+  requestAnimationFrame(() => $$('.bar > i[data-w], .goal-bar > i[data-w]', view).forEach(b => (b.style.width = b.dataset.w)));
+  drawChart();
+}
+window.addEventListener('hashchange', () => render());
+
+// ---------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------
+function pageToday() {
+  const c = Portal.client, t = today();
+  const plan = c.gymPlan[dayKey(t)] || { focus: 'Rest', notes: '' };
+  const rest = !plan.focus || /^rest$/i.test(plan.focus);
+  const next = upcoming()[0];
+  const left = Portal.data.sessionsLeft;
+  const h = new Date().getHours();
+  const greet = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const prs = prData(c).events.filter(e => e.date >= addDays(t, -30)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+  const goals = (c.goals || []).filter(g => !g.achievedAt);
+  const habits = c.habits || [];
+  return `
+  <section class="hero">
+    <div class="eyebrow">${fmtLong(t)}</div>
+    <h1>${greet},<br><span class="accent">${esc(first())}</span></h1>
+    <p>${rest ? 'Rest day today. Recover well: walk, stretch, sleep.' : `Today's training: <b>${esc(plan.focus)}</b>.`}</p>
+    ${next ? `<div class="next"><span class="dot"></span>Next session: ${relDay(next.date) === 'Today' ? 'today' : esc(fmtDay(next.date))} at ${esc(next.time)}</div>` : ''}
+  </section>
+
+  ${!rest ? `
+  <div class="section-title">Today's training</div>
+  <div class="card today-plan"><div class="title">${esc(plan.focus)}</div>${plan.notes ? `<p>${esc(plan.notes)}</p>` : ''}</div>` : ''}
+
+  <div class="grid grid-md-2" style="gap:0 24px">
+    <div>
+      <div class="section-title">Sessions</div>
+      <div class="card client-sessions">
+        ${next ? `<div class="row-icon paid">${icon('calendar')}</div><div class="grow"><div class="title">${relDay(next.date) === 'Today' ? 'Today' : esc(fmtDay(next.date))} at ${esc(next.time)}</div><div class="sub">${esc(next.type || 'Session')} · ${next.duration || 60} min</div></div>`
+          : `<div class="row-icon">${icon('calendar')}</div><div class="grow"><div class="title">No session booked</div><div class="sub">Ask ${esc(coachName())} to book your next one</div></div>`}
+      </div>
+      ${left != null ? `<p class="muted small" style="margin:10px 2px 0">${icon('ticket', 'inline-icon')}<b class="${left <= 0 ? 'neg' : left <= 2 ? 'warn-text' : ''}">${left <= 0 ? 'No sessions left' : `${left} session${left === 1 ? '' : 's'} left`}</b> on your package</p>` : ''}
+    </div>
+    <div>
+      ${habits.length ? `
+      <div class="section-title">Habits <span class="muted small">${habits.filter(x => (x.done || []).includes(t)).length}/${habits.length} today</span></div>
+      <div class="list">${habits.map(x => { const st = habitStats(x); return `
+        <div class="row habit-mini"><div class="grow"><div class="title">${esc(x.name)}</div><div class="sub">${x.target ? esc(x.target) + ' · ' : ''}best ${st.best} days</div></div>
+        <span class="streak ${st.cur ? 'on' : ''}">${icon('flame')}${st.cur}</span>
+        <span class="check ${st.today ? 'on' : ''}" aria-label="${st.today ? 'Done today' : 'Not done yet today'}">${icon('check')}</span></div>`; }).join('')}</div>` : ''}
+    </div>
+  </div>
+
+  ${goals.length ? `
+  <div class="section-title">Your goals</div>
+  <div class="grid grid-md-2 goals">${goals.map(g => clientGoalCard(c, g)).join('')}</div>` : ''}
+
+  ${prs.length ? `
+  <div class="section-title">${icon('trophy', 'title-icon')}Recent personal bests</div>
+  <div class="list">${prs.map(e => `
+    <div class="row"><div class="row-icon paid">${icon('trophy')}</div>
+      <div class="grow"><div class="title">${esc(e.name)}</div><div class="sub"><b class="pr-lift">${fmtLift(e)}</b> · ${relDay(e.date)}</div></div>
+      ${prGain(e, e.prev) ? `<span class="chip accent">${prGain(e, e.prev)}</span>` : ''}</div>`).join('')}</div>` : ''}`;
+}
+
+function clientGoalCard(c, g) {
+  const p = goalProgress(c, g), u = goalUnit(g);
+  const daysLeft = g.deadline ? Math.round((toDate(g.deadline) - toDate(today())) / 86400000) : null;
+  return `
+  <div class="card goal-card ${g.achievedAt ? 'achieved' : ''}">
+    <div class="goal-top"><b>${esc(goalTitle(g))}</b><span class="goal-pct">${Math.round(p.pct)}%</span></div>
+    <div class="goal-vals"><span>${fmtVal(g.start)}</span><span class="goal-now">${p.cur == null ? '' : `Now ${fmtVal(p.cur)} ${u}`}</span><span>${fmtVal(g.target)} ${u}</span></div>
+    <div class="goal-bar"><i data-w="${p.pct}%"></i>${[25, 50, 75].map(m => `<em class="${p.pct >= m ? 'hit' : ''}" style="left:${m}%"></em>`).join('')}</div>
+    <div class="goal-status">${g.achievedAt ? `<span class="chip accent">🎯 Achieved ${fmtShort(g.achievedAt)}</span>`
+      : p.cur == null ? '<span class="muted small">Starts tracking after your next check-in</span>'
+      : `<span class="muted small"><b class="goal-left">${fmtVal(p.left)} ${u}</b> to go${daysLeft != null && daysLeft >= 0 ? ` · ${daysLeft < 14 ? daysLeft + ' days' : Math.round(daysLeft / 7) + ' weeks'} left` : ''}</span>`}</div>
+  </div>`;
+}
+
+function pagePlan() {
+  const c = Portal.client, tk = dayKey(today());
+  const meals = [...(c.mealPlan || [])].sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  const kcal = meals.reduce((s, m) => s + (+m.calories || 0), 0), prot = meals.reduce((s, m) => s + (+m.protein || 0), 0);
+  const pct = (v, t) => (t ? Math.min(100, (v / t) * 100) : 0) + '%';
+  return `
+  <div class="page-head"><div><div class="eyebrow">From ${esc(coachName())}</div><h1 class="page-title">Your plan</h1></div></div>
+  <div class="section-title" style="margin-top:0">Training week</div>
+  <div class="week stagger">
+    ${DAYS.map((d, i) => {
+      const p = c.gymPlan[d] || { focus: 'Rest', notes: '' };
+      const rest = !p.focus || /^rest$/i.test(p.focus);
+      return `<div class="card day-card ${rest ? 'rest' : ''} ${d === tk ? 'today' : ''}" style="--i:${i};cursor:default">
+        <div class="day-name">${d}${d === tk ? '<div style="font-size:10px">Today</div>' : ''}</div>
+        <div style="flex:1;min-width:0"><div class="focus">${esc(p.focus || 'Rest')}</div>${p.notes ? `<div class="notes">${esc(p.notes)}</div>` : ''}</div>
+      </div>`;
+    }).join('')}
+  </div>
+  <div class="section-title">Meal plan</div>
+  ${meals.length ? `
+  <div class="macro-card">
+    <div class="card macro"><div class="label">${icon('flame')}Calories</div><div class="top"><b>${fmtNum(kcal)}</b><span>/ ${fmtNum(c.calorieTarget || 0)} kcal</span></div><div class="bar"><i data-w="${pct(kcal, c.calorieTarget)}"></i></div></div>
+    <div class="card macro"><div class="label">${icon('bolt')}Protein</div><div class="top"><b>${fmtNum(prot)} g</b><span>/ ${fmtNum(c.proteinTarget || 0)} g</span></div><div class="bar"><i data-w="${pct(prot, c.proteinTarget)}"></i></div></div>
+  </div>
+  <div class="list">${meals.map(m => `
+    <div class="row meal" style="cursor:default"><div class="time">${esc(m.time || '')}</div>
+      <div class="grow"><div class="title">${esc(m.name)}</div><div class="foods">${esc(m.foods || '')}</div>
+        <span class="chip">${icon('flame')}${m.calories || 0} kcal</span> <span class="chip accent">${m.protein || 0} g protein</span></div></div>`).join('')}</div>`
+  : empty('meal', 'No meal plan yet', `${esc(coachName())} hasn't added a meal plan.`)}`;
+}
+
+function pageProgress() {
+  const c = Portal.client;
+  const m = MEASUREMENTS.find(x => x.key === cui.metric) || MEASUREMENTS[0];
+  const mUnit = m.unitKey === 'weight' ? unit() : m.unit;
+  const pts = sortedProgress(c).filter(p => p[m.key] != null && p[m.key] !== '');
+  const firstP = pts[0], lastP = pts[pts.length - 1];
+  const diff = firstP && lastP ? lastP[m.key] - firstP[m.key] : 0;
+  const { best, first: firstLift, events } = prData(c);
+  const prs = new Set(events.map(e => `${e.workoutId}:${e.i}`));
+  const board = [...best.entries()].sort((a, b) => b[1].date.localeCompare(a[1].date));
+  const shown = cui.allPRs ? board : board.slice(0, 6);
+  const workouts = [...c.workouts].sort((a, b) => b.date.localeCompare(a.date));
+  const checkins = sortedCheckins(c).reverse().slice(0, 6);
+  return `
+  <div class="page-head"><div><div class="eyebrow">${c.workouts.length} workouts logged</div><h1 class="page-title">Progress</h1></div></div>
+  <div class="metric-chips">${MEASUREMENTS.map(x => `<button class="${x.key === m.key ? 'active' : ''}" data-act="metric" data-metric="${x.key}">${x.label}</button>`).join('')}</div>
+  <div class="card chart-card">
+    ${pts.length ? `<div class="chart-summary">
+      <div><b>${lastP[m.key]}</b><span>Now (${mUnit})</span></div>
+      <div><b>${firstP[m.key]}</b><span>Start</span></div>
+      <div><b class="${diff ? 'pos' : ''}">${diff > 0 ? '+' : ''}${diff.toFixed(1)}</b><span>Change</span></div></div>` : ''}
+    <div class="chart-wrap" id="chart"></div>
+  </div>
+  ${board.length ? `
+  <div class="section-title">${icon('trophy', 'title-icon')}Personal bests <span class="muted small">${board.length}</span></div>
+  <div class="pr-grid">${shown.map(([k, r]) => { const f = firstLift.get(k), gain = f && f !== r ? prGain(r, f) : ''; return `
+    <div class="card pr-card"><div class="pr-name">${esc(r.name)}</div><div class="pr-value">${fmtLift(r)}</div>
+      <div class="pr-meta">${relDay(r.date)}${gain ? ` · <span class="pos">${gain}</span> since first` : ''}</div></div>`; }).join('')}</div>
+  ${board.length > 6 ? `<button class="btn btn-ghost btn-block btn-sm" data-act="toggle-prs" style="margin-top:6px">${cui.allPRs ? 'Show fewer' : `Show all ${board.length}`}</button>` : ''}` : ''}
+  <div class="section-title">Workouts</div>
+  <div class="list">
+    ${workouts.length ? workouts.slice(0, 30).map(w => {
+      const d = toDate(w.date), open = cui.openWorkouts.has(w.id);
+      const n = w.exercises.filter((_, j) => prs.has(`${w.id}:${j}`)).length;
+      return `
+      <div class="card workout ${open ? 'open' : ''}">
+        <div class="workout-head" data-act="toggle-workout" data-id="${w.id}">
+          <div class="workout-date"><b>${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { month: 'short' })}</span></div>
+          <div class="grow" style="flex:1;min-width:0"><div class="title" style="font-weight:800">${esc(w.name)}${n ? ` <span class="chip accent pr-chip">${icon('trophy')}${n} PR${n > 1 ? 's' : ''}</span>` : ''}</div>
+            <div class="sub muted small">${w.exercises.length} exercises · ${relDay(w.date)}</div></div>
+          <span class="toggle">${icon('down')}</span>
+        </div>
+        <div class="workout-body"><div>
+          <table class="ex-table"><thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Weight</th></tr></thead>
+          <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge">${icon('trophy')}PR</span>` : ''}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody></table>
+          ${w.notes ? `<div class="workout-foot"><span class="muted small">${esc(w.notes)}</span></div>` : ''}
+        </div></div>
+      </div>`;
+    }).join('') : empty('dumbbell', 'No workouts yet', 'Your workouts will show up here.')}
+  </div>
+  ${checkins.length ? `
+  <div class="section-title">Weekly check-ins</div>
+  <div class="list">${checkins.map(ci => { const w = wellbeing(ci); return `
+    <div class="card checkin-card"><div class="checkin-head"><div><div class="title">${fmtLong(ci.date)}</div><div class="sub muted small">${relDay(ci.date)}</div></div>
+      ${w != null ? `<span class="score-pill ${scoreClass(w)}">${w.toFixed(1)}</span>` : ''}</div>
+      ${ci.wins ? `<div class="ci-note"><b>Wins</b>${esc(ci.wins)}</div>` : ''}${ci.struggles ? `<div class="ci-note"><b>Struggles</b>${esc(ci.struggles)}</div>` : ''}</div>`; }).join('')}</div>` : ''}`;
+}
+
+function drawChart() {
+  const el = $('#chart'); if (!el || !Portal.client) return;
+  const m = MEASUREMENTS.find(x => x.key === cui.metric) || MEASUREMENTS[0];
+  const pts = sortedProgress(Portal.client).filter(p => p[m.key] != null && p[m.key] !== '').map(p => ({ date: p.date, value: +p[m.key] }));
+  renderLineChart(el, pts, { unit: m.unitKey === 'weight' ? unit() : m.unit, emptyText: 'Your progress chart appears after two check-ins.' });
+}
+let resizeTimer;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawChart, 150); });
+
+function pageSessions() {
+  const list = upcoming(), left = Portal.data.sessionsLeft;
+  return `
+  <div class="page-head"><div><div class="eyebrow">With ${esc(coachName())}</div><h1 class="page-title">Sessions</h1></div>
+    ${list.length ? `<button class="btn btn-secondary btn-sm" data-act="ics">${icon('calendar')}Add to calendar</button>` : ''}</div>
+  ${left != null ? `
+  <div class="card macro" style="margin-bottom:18px"><div class="label">${icon('ticket')}Sessions left on your package</div>
+    <div class="top"><b class="${left <= 0 ? 'neg' : ''}">${Math.max(0, left)}</b><span>${left <= 0 ? `Talk to ${esc(coachName())} about your next package` : ''}</span></div></div>` : ''}
+  <div class="list">
+    ${list.length ? list.map(s => `
+      <div class="row" style="cursor:default"><div class="time-pill">${esc(s.time)}</div>
+        <div class="grow"><div class="title">${relDay(s.date) === 'Today' || relDay(s.date) === 'Tomorrow' ? relDay(s.date) : esc(fmtLong(s.date))}</div>
+          <div class="sub">${esc(s.type || 'Session')} · ${s.duration || 60} min</div></div></div>`).join('')
+    : empty('calendar', 'No sessions booked', `${esc(coachName())} will book your next session.`)}
+  </div>`;
+}
+
+function pageAccount() {
+  return `
+  <div class="page-head"><div><div class="eyebrow">Signed in as</div><h1 class="page-title" style="font-size:24px;overflow-wrap:anywhere">${esc(Portal.user?.email || '')}</h1></div></div>
+  <div class="settings-group">
+    <form class="card" data-form="password">
+      <div class="field"><label for="newPassword">Change password (at least 8 characters)</label>
+        <input id="newPassword" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+      <button class="btn btn-secondary btn-block" type="submit">Save new password</button>
+    </form>
+    <div class="card setting">
+      <div class="grow"><div class="title">Add to your home screen</div><div class="sub">iPhone: tap Share, then “Add to Home Screen”. Android: tap ⋮, then “Install app”.</div></div>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Sign out</div><div class="sub">You can sign in again with your email and password.</div></div>
+      <button class="btn btn-secondary btn-sm" data-act="sign-out">Sign out</button>
+    </div>
+  </div>
+  <p class="muted small">Your coach sees everything here, plus their own notes. Questions about your plan? Ask ${esc(coachName())}.</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// Calendar file for upcoming sessions
+// ---------------------------------------------------------------------------
+function exportIcs() {
+  const pad = n => String(n).padStart(2, '0');
+  const stamp = s => s.date.replace(/-/g, '') + 'T' + (s.time || '00:00').replace(':', '') + '00';
+  const now = new Date();
+  const utc = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}00Z`;
+  const ev = upcoming().map(s => ['BEGIN:VEVENT', `UID:${s.id}@track3d-client`, `DTSTAMP:${utc}`, `DTSTART:${stamp(s)}`, `DURATION:PT${s.duration || 60}M`,
+    `SUMMARY:PT session${s.type ? ` (${s.type.replace(/[,;\\]/g, ' ')})` : ''}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT60M', 'DESCRIPTION:PT session in 1 hour', 'END:VALARM', 'END:VEVENT'].join('\r\n'));
+  const text = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Track3D//Client//EN', ...ev, 'END:VCALENDAR'].join('\r\n') + '\r\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/calendar' }));
+  a.download = 'track3d-sessions.ics';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Open the file to add your sessions to your calendar');
+}
+
+// ---------------------------------------------------------------------------
+// Interactions
+// ---------------------------------------------------------------------------
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  e.preventDefault();
+  const a = el.dataset.act;
+  if (a === 'metric') { cui.metric = el.dataset.metric; render({ scroll: false }); }
+  if (a === 'toggle-prs') { cui.allPRs = !cui.allPRs; render({ scroll: false }); }
+  if (a === 'toggle-workout') {
+    const card = el.closest('.workout');
+    card.classList.toggle('open');
+    card.classList.contains('open') ? cui.openWorkouts.add(el.dataset.id) : cui.openWorkouts.delete(el.dataset.id);
+  }
+  if (a === 'ics') exportIcs();
+  if (a === 'sign-out') await Portal.sb.auth.signOut();
+  if (a === 'show') Screens.show(el.dataset.screen);
+  if (a === 'retry') boot();
+});
+
+document.addEventListener('submit', async e => {
+  const form = e.target.closest('[data-form]');
+  if (!form) return;
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(form));
+  const btn = form.querySelector('[type=submit]');
+  btn.disabled = true; btn.classList.add('loading');
+  try {
+    const mode = form.dataset.form;
+    if (mode === 'signin') {
+      const { data, error } = await Portal.sb.auth.signInWithPassword({ email: d.email.trim(), password: d.password });
+      if (error) return Screens.show('signin', error.message === 'Invalid login credentials' ? 'Wrong email or password.' : error.message);
+      return enter(data.user);
+    }
+    if (mode === 'setup' || mode === 'password') {
+      const { error } = await Portal.sb.auth.updateUser({ password: d.password });
+      if (error) { if (mode === 'setup') return Screens.show('setup', error.message); toast(error.message, true); return; }
+      if (mode === 'password') { form.reset(); toast('Password changed'); return; }
+      await Portal.sb.rpc('client_joined');
+      return enter((await Portal.sb.auth.getUser()).data.user, true);
+    }
+  } catch (err) {
+    toast(err.message || 'Something went wrong. Check your connection.', true);
+  } finally {
+    btn.disabled = false; btn.classList.remove('loading');
+  }
+});
+
+// Pick up changes from the coach when the app comes back into view
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !Portal.client || Date.now() - Portal.lastLoad < 30000) return;
+  try { if (await Portal.load()) render({ scroll: false }); } catch (err) { console.warn(err); }
+});
+
+// ---------------------------------------------------------------------------
+// Sign-in screens
+// ---------------------------------------------------------------------------
+const Screens = {
+  show(mode, message = '') {
+    document.body.classList.add('signed-out');
+    const el = $('#auth');
+    el.hidden = false;
+    const brand = `<div class="auth-brand"><span class="brand-mark"></span><span>Track<b>3D</b></span></div>`;
+    const err = message ? `<div class="auth-error" role="alert">${esc(message)}</div>` : '';
+    const screens = {
+      loading: `<div class="auth-card center">${brand}<div class="spinner"></div><p class="muted">${esc(message)}</p></div>`,
+      setupMissing: `<div class="auth-card">${brand}<h1>Not available</h1><p class="muted">This app hasn't been connected yet. Ask your coach.</p></div>`,
+      signin: `<form class="auth-card" data-form="signin">${brand}
+        <h1>Welcome</h1><p class="muted">Sign in to see your plan and progress.</p>${err}
+        <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" required></div>
+        <div class="field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" required></div>
+        <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+        <p class="muted small" style="margin:14px 0 0;text-align:center">Forgotten your password? Ask your coach for a new sign-in link.</p></form>`,
+      setup: `<form class="auth-card" data-form="setup">${brand}
+        <h1>Welcome${Portal.client ? `, ${esc(first())}` : ''}!</h1><p class="muted">Choose a password so you can sign in again any time.</p>${err}
+        <div class="field"><label for="authPassword">Password (at least 8 characters)</label><input id="authPassword" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+        <button class="btn btn-primary btn-block" type="submit">Save and continue</button></form>`,
+      linkExpired: `<div class="auth-card">${brand}<h1>That link has expired</h1>
+        <p class="muted">Sign-in links only work once and for a limited time. Ask your coach to send a new one, or sign in with your password.</p>${err}
+        <button class="btn btn-primary btn-block" data-act="show" data-screen="signin">Sign in with password</button></div>`,
+      notClient: `<div class="auth-card">${brand}<h1>No client account</h1>
+        <p class="muted">This login isn't linked to a client right now. If you're a coach, open the coach app instead.</p>
+        <a class="btn btn-primary btn-block" href="index.html">Open the coach app</a>
+        <button class="btn btn-ghost btn-block" data-act="sign-out">Sign out</button></div>`,
+      failed: `<div class="auth-card">${brand}<h1>Couldn't load your plan</h1><p class="muted">Check your internet connection and try again.</p>${err}
+        <button class="btn btn-primary btn-block" data-act="retry">Try again</button>
+        <button class="btn btn-ghost btn-block" data-act="sign-out">Sign out</button></div>`,
+    };
+    el.innerHTML = screens[mode];
+    hydrateIcons(el);
+    if (matchMedia('(min-width: 700px)').matches) el.querySelector('input')?.focus();
+  },
+  hide() {
+    document.body.classList.remove('signed-out');
+    $('#auth').hidden = true;
+  },
+};
+
+async function enter(user, justJoined = false) {
+  Portal.user = user;
+  Screens.show('loading', 'Loading your plan…');
+  let data;
+  try { data = await Portal.load(); } catch (e) { console.error(e); return Screens.show('failed', e.message || String(e)); }
+  if (!data) return Screens.show('notClient');
+  if (!data.joined) return Screens.show('setup');
+  Screens.hide();
+  hydrateIcons(document);
+  if (!location.hash || !['today', 'plan', 'progress', 'sessions', 'account'].includes(page())) history.replaceState(null, '', '#/today');
+  render();
+  if (justJoined) toast(`You're all set, ${first()}! 💪`);
+}
+
+async function boot() {
+  if (!Portal.configured()) return Screens.show('setupMissing');
+  Portal.sb || Portal.init();
+  const params = new URLSearchParams(location.hash.replace(/^#/, ''));
+  const linkError = params.get('error_description');
+  Portal.sb.auth.onAuthStateChange(event => {
+    if (event === 'SIGNED_OUT') { Store.state = null; Portal.data = null; history.replaceState(null, '', location.pathname); Screens.show('signin'); }
+  });
+  Screens.show('loading', 'Loading…');
+  const { data: { session } } = await Portal.sb.auth.getSession();
+  if (/access_token|error_description/.test(location.hash)) history.replaceState(null, '', location.pathname + '#/today');
+  if (session) return enter(session.user);
+  if (linkError) return Screens.show('linkExpired', linkError.replace(/\+/g, ' '));
+  Screens.show('signin');
+}
+
+hydrateIcons(document);
+boot();
