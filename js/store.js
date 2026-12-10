@@ -26,6 +26,39 @@ const MEASUREMENTS = [
   { key: 'thighs', label: 'Thighs', unit: 'cm' },
 ];
 
+// --- Exercise library & starter templates ----------------------------------
+const EX_CATEGORIES = ['Legs', 'Chest', 'Back', 'Shoulders', 'Arms', 'Core', 'Full body', 'Cardio'];
+const EXERCISE_LIBRARY = [
+  ['Back squat', 'Legs'], ['Front squat', 'Legs'], ['Goblet squat', 'Legs'], ['Romanian deadlift', 'Legs'], ['Hip thrust', 'Legs'],
+  ['Glute bridge', 'Legs'], ['Leg press', 'Legs'], ['Walking lunges', 'Legs'], ['Reverse lunges', 'Legs'], ['Bulgarian split squat', 'Legs'],
+  ['Step-ups', 'Legs'], ['Leg curl', 'Legs'], ['Leg extension', 'Legs'], ['Calf raises', 'Legs'], ['Box jumps', 'Legs'],
+  ['Bench press', 'Chest'], ['Incline bench press', 'Chest'], ['Incline dumbbell press', 'Chest'], ['Dumbbell bench press', 'Chest'],
+  ['Push-ups', 'Chest'], ['Chest fly', 'Chest'], ['Cable crossover', 'Chest'], ['Chest dips', 'Chest'],
+  ['Deadlift', 'Back'], ['Pull-ups', 'Back'], ['Chin-ups', 'Back'], ['Lat pulldown', 'Back'], ['Barbell row', 'Back'], ['Bent-over row', 'Back'],
+  ['Dumbbell row', 'Back'], ['Seated row', 'Back'], ['T-bar row', 'Back'], ['Face pulls', 'Back'], ['Back extension', 'Back'],
+  ['Overhead press', 'Shoulders'], ['Seated dumbbell press', 'Shoulders'], ['Arnold press', 'Shoulders'], ['Lateral raises', 'Shoulders'],
+  ['Front raises', 'Shoulders'], ['Rear delt fly', 'Shoulders'], ['Upright row', 'Shoulders'], ['Shrugs', 'Shoulders'],
+  ['Bicep curls', 'Arms'], ['Hammer curls', 'Arms'], ['Preacher curls', 'Arms'], ['Tricep pushdown', 'Arms'], ['Tricep dips', 'Arms'],
+  ['Skull crushers', 'Arms'], ['Overhead tricep extension', 'Arms'], ['Close-grip bench press', 'Arms'],
+  ['Plank (secs)', 'Core'], ['Side plank (secs)', 'Core'], ['Dead bug', 'Core'], ['Bird dog', 'Core'], ['Pallof press', 'Core'],
+  ['Hanging leg raises', 'Core'], ['Cable crunch', 'Core'], ['Russian twists', 'Core'], ['Ab wheel rollout', 'Core'],
+  ['Kettlebell swings', 'Full body'], ['Farmer carry', 'Full body'], ['Clean and press', 'Full body'], ['Thrusters', 'Full body'],
+  ['Burpees', 'Full body'], ['Turkish get-up', 'Full body'], ['Sled push', 'Full body'], ['Wall balls', 'Full body'],
+  ['Rowing machine (mins)', 'Cardio'], ['Bike intervals (mins)', 'Cardio'], ['Treadmill run (mins)', 'Cardio'], ['Incline walk (mins)', 'Cardio'],
+  ['Ski erg (mins)', 'Cardio'], ['Skipping (mins)', 'Cardio'], ['Battle ropes (secs)', 'Cardio'],
+].map(([name, category]) => ({ name, category }));
+
+const STARTER_TEMPLATES = [
+  ['Push', [['Bench press', 4, 8, 60], ['Incline dumbbell press', 3, 10, 22], ['Overhead press', 3, 8, 35], ['Lateral raises', 3, 15, 8], ['Tricep pushdown', 3, 12, 25]]],
+  ['Pull', [['Deadlift', 4, 5, 100], ['Pull-ups', 4, 8, 0], ['Barbell row', 3, 10, 50], ['Face pulls', 3, 15, 15], ['Bicep curls', 3, 12, 10]]],
+  ['Legs', [['Back squat', 4, 8, 70], ['Romanian deadlift', 3, 10, 60], ['Leg press', 3, 12, 120], ['Walking lunges', 3, 12, 12], ['Calf raises', 4, 15, 40]]],
+  ['Full body', [['Goblet squat', 3, 12, 20], ['Push-ups', 3, 12, 0], ['Dumbbell row', 3, 12, 20], ['Kettlebell swings', 4, 15, 16], ['Plank (secs)', 3, 45, 0]]],
+  ['Core & conditioning', [['Dead bug', 3, 12, 0], ['Pallof press', 3, 12, 10], ['Hanging leg raises', 3, 10, 0], ['Farmer carry', 3, 40, 24], ['Bike intervals (mins)', 1, 15, 0]]],
+];
+const starterTemplates = () => STARTER_TEMPLATES.map(([name, exs]) => ({
+  id: uid(), name, notes: '', exercises: exs.map(([n, sets, reps, weight]) => ({ name: n, sets, reps, weight })),
+}));
+
 // --- Example data ----------------------------------------------------------
 
 function placeholderPhoto(label, girth, hue) {
@@ -241,7 +274,7 @@ function seedData() {
 
   return {
     version: 1,
-    settings: { trainerName: 'Coach', unit: 'kg', currency: '£' },
+    settings: { trainerName: 'Coach', unit: 'kg', currency: '£', templates: starterTemplates(), exercises: [] },
     clients,
     sessions,
   };
@@ -266,6 +299,8 @@ const Store = {
   get settings() { return this.state.settings; },
   get clients() { return this.state.clients; },
   get sessions() { return this.state.sessions; },
+  get templates() { return (this.state.settings.templates ||= []); },
+  get customExercises() { return (this.state.settings.exercises ||= []); },
   client(id) { return this.state.clients.find(c => c.id === id); },
 
   newClient(data) {

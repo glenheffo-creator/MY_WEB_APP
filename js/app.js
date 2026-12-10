@@ -16,6 +16,9 @@ const ui = {
   photoSel: [],
   openWorkouts: new Set(),
   allPRs: false,
+  libTab: 'templates',
+  libSearch: '',
+  libCat: 'All',
   search: '',
   navigated: false,
 };
@@ -124,7 +127,7 @@ function render({ scroll = true, quiet = false } = {}) {
   if (!Store.state) return; // not signed in yet
   const { page, id } = route();
   const view = $('#view');
-  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : page)));
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : page === 'library' && !matchMedia('(min-width: 900px)').matches ? 'settings' : page)));
 
   let html;
   switch (page) {
@@ -138,6 +141,7 @@ function render({ scroll = true, quiet = false } = {}) {
     }
     case 'schedule': html = pageSchedule(); break;
     case 'settings': html = pageSettings(); break;
+    case 'library': html = pageLibrary(); break;
     default: html = pageHome();
   }
 
@@ -412,6 +416,7 @@ function workoutsTab(c) {
           <div class="workout-foot">
             <span class="muted small">${w.notes ? esc(w.notes) : fmtLong(w.date)}</span>
             <span style="display:flex">
+              <button class="icon-btn plain" style="color:var(--muted)" data-action="workout-to-template" data-id="${w.id}" aria-label="Save as template" title="Save as template">${icon('bookmark')}</button>
               <button class="icon-btn plain" style="color:var(--muted)" data-action="repeat-workout" data-id="${w.id}" aria-label="Repeat workout" title="Log again">${icon('refresh')}</button>
               <button class="icon-btn plain" data-action="delete-workout" data-id="${w.id}" aria-label="Delete workout">${icon('trash')}</button>
             </span>
@@ -641,6 +646,86 @@ function pageSchedule() {
   </div>`;
 }
 
+// ---------- Library: templates & exercises ----------
+/** Built-in exercises, your own, and any other names used in logged workouts. */
+function allExercises() {
+  const map = new Map();
+  EXERCISE_LIBRARY.forEach(e => map.set(exKey(e.name), { ...e, notes: '' }));
+  Store.customExercises.forEach(e => map.set(exKey(e.name), { ...e, custom: true }));
+  Store.clients.forEach(c => c.workouts.forEach(w => w.exercises.forEach(e => {
+    const k = exKey(e.name);
+    if (k && !map.has(k)) map.set(k, { name: e.name.trim(), category: 'Other', notes: '', fromWorkouts: true });
+  })));
+  return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+/** Every client's best lift on one exercise, best first. */
+function leaderboard(name) {
+  const k = exKey(name);
+  return Store.clients.map(c => ({ client: c, rec: prData(c).best.get(k) })).filter(x => x.rec)
+    .sort((a, b) => (beats(a.rec, b.rec) ? -1 : beats(b.rec, a.rec) ? 1 : 0));
+}
+
+function pageLibrary() {
+  const t = ui.libTab;
+  return `
+  <div class="page-head">
+    <div><div class="eyebrow">Programming</div><h1 class="page-title">Library</h1></div>
+    <button class="btn btn-primary btn-sm" data-action="${t === 'templates' ? 'add-template' : 'add-library-ex'}">${icon('plus')}New</button>
+  </div>
+  <div class="seg seg-block" style="margin-bottom:18px">
+    <button class="${t === 'templates' ? 'active' : ''}" data-action="lib-tab" data-tab="templates">Templates</button>
+    <button class="${t === 'exercises' ? 'active' : ''}" data-action="lib-tab" data-tab="exercises">Exercises</button>
+  </div>
+  ${t === 'templates' ? templatesHTML() : exercisesHTML()}`;
+}
+
+function templatesHTML() {
+  const list = [...Store.templates].sort((a, b) => a.name.localeCompare(b.name));
+  if (!list.length) return empty('bookmark', 'No templates yet', `Save a workout once and load it for any client in one tap.
+    <div style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+      <button class="btn btn-primary btn-sm" data-action="add-starters">${icon('plus')}Add starter templates</button>
+      <button class="btn btn-secondary btn-sm" data-action="add-template">Create my own</button></div>`);
+  return `
+  <p class="muted" style="margin:0 0 14px">Tap a template to edit it, or <b>Use</b> to log it for a client.</p>
+  <div class="grid grid-md-2 stagger">
+    ${list.map((tp, i) => `
+      <div class="row template-row" data-action="edit-template" data-id="${tp.id}" style="--i:${Math.min(i, 8)}">
+        <div class="row-icon paid">${icon('dumbbell')}</div>
+        <div class="grow">
+          <div class="title">${esc(tp.name)}</div>
+          <div class="sub">${tp.exercises.length} exercise${tp.exercises.length === 1 ? '' : 's'} · ${esc(tp.exercises.map(e => e.name).join(', '))}</div>
+        </div>
+        <button class="btn btn-secondary btn-sm" data-action="use-template" data-id="${tp.id}">Use</button>
+      </div>`).join('')}
+  </div>`;
+}
+
+function exercisesHTML() {
+  return `
+  <div class="search">${icon('search')}<input class="input" id="libSearch" type="search" placeholder="Search exercises" value="${esc(ui.libSearch)}" autocomplete="off"></div>
+  <div class="metric-chips">
+    ${['All', ...EX_CATEGORIES, 'Other'].map(c => `<button class="${ui.libCat === c ? 'active' : ''}" data-action="lib-cat" data-cat="${c}">${c}</button>`).join('')}
+  </div>
+  <div id="libList">${exerciseListHTML()}</div>`;
+}
+
+function exerciseListHTML() {
+  const q = ui.libSearch.trim().toLowerCase();
+  const list = allExercises().filter(e => (ui.libCat === 'All' || e.category === ui.libCat) && (!q || e.name.toLowerCase().includes(q)));
+  if (!list.length) return empty('search', 'No exercises found', `<div style="margin-top:12px"><button class="btn btn-secondary btn-sm" data-action="add-library-ex">${icon('plus')}Add an exercise</button></div>`);
+  const groups = [...EX_CATEGORIES, 'Other'].map(cat => [cat, list.filter(e => e.category === cat)]).filter(([, l]) => l.length);
+  return groups.map(([cat, l]) => `
+    <div class="section-title" style="font-size:15px;margin:20px 0 10px">${cat} <span class="muted small">${l.length}</span></div>
+    <div class="list">
+      ${l.map(e => `
+        <button class="row ex-row" data-action="open-exercise" data-name="${esc(e.name)}">
+          <div class="grow"><div class="title">${esc(e.name)}</div>
+            ${e.custom || e.fromWorkouts || e.notes ? `<div class="sub">${e.custom ? 'Your exercise' : 'From your workouts'}${e.notes ? ' · ' + esc(e.notes) : ''}</div>` : ''}</div>
+          <span class="chev">${icon('chevron')}</span>
+        </button>`).join('')}
+    </div>`).join('');
+}
+
 // ---------- Settings ----------
 function pageSettings() {
   const s = Store.settings;
@@ -659,6 +744,13 @@ function pageSettings() {
       <div class="grow"><div class="title">Currency</div><div class="sub">Used for packages and payments</div></div>
       <div class="seg">${['£', '$', '€'].map(u => `<button class="${currency() === u ? 'active' : ''}" data-action="set-currency" data-val="${u}">${u}</button>`).join('')}</div>
     </div>
+  </div>
+  <div class="section-title">Programming</div>
+  <div class="settings-group">
+    <a class="card setting" href="#/library">
+      <div class="grow"><div class="title">Templates & exercise library</div><div class="sub">${Store.templates.length} template${Store.templates.length === 1 ? '' : 's'} · ${allExercises().length} exercises</div></div>
+      <span class="chev muted">${icon('chevron')}</span>
+    </a>
   </div>
   <div class="section-title">Your data</div>
   <div class="settings-group">
@@ -811,6 +903,11 @@ document.addEventListener('input', e => {
     const list = $('#clientList');
     list.innerHTML = clientListHTML();
   }
+  if (e.target.id === 'libSearch') {
+    ui.libSearch = e.target.value;
+    $('#libList').innerHTML = exerciseListHTML();
+    hydrateIcons($('#libList'));
+  }
   if (e.target.id === 'trainerName') {
     Store.settings.trainerName = e.target.value; Store.save();
   }
@@ -860,7 +957,17 @@ function clientForm(c) {
   });
 }
 
-const COMMON_EXERCISES = ['Back squat', 'Front squat', 'Goblet squat', 'Deadlift', 'Romanian deadlift', 'Hip thrust', 'Leg press', 'Walking lunges', 'Bulgarian split squat', 'Leg curl', 'Leg extension', 'Calf raises', 'Bench press', 'Incline dumbbell press', 'Overhead press', 'Push-ups', 'Tricep dips', 'Tricep pushdown', 'Pull-ups', 'Lat pulldown', 'Barbell row', 'Seated row', 'Face pulls', 'Bicep curls', 'Hammer curls', 'Lateral raises', 'Plank (secs)', 'Kettlebell swings', 'Farmer carry'];
+const exerciseDatalist = () => `<datalist id="exerciseList">${allExercises().map(e => `<option value="${esc(e.name)}">`).join('')}</datalist>`;
+/** Reads the exercise rows of a form. */
+function readExercises(form) {
+  const fd = new FormData(form);
+  const [n, s, r, w] = ['ex_name', 'ex_sets', 'ex_reps', 'ex_weight'].map(k => fd.getAll(k));
+  return n.map((name, i) => ({ name: name.trim(), sets: num(s[i]) ?? 0, reps: num(r[i]) ?? 0, weight: num(w[i]) ?? 0 })).filter(e => e.name);
+}
+const exerciseEditor = exs => `
+      <div class="exercise-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span>${unit()}</span><span></span></div>
+      <div id="exerciseRows">${exs.map(exerciseRow).join('')}</div>
+      <button type="button" class="btn btn-secondary btn-block btn-sm" data-action="add-exercise" style="margin:4px 0 16px">${icon('plus')}Add exercise</button>`;
 
 function exerciseRow(e = {}) {
   return `<div class="exercise-row">
@@ -878,32 +985,31 @@ function workoutForm(clientId, prefill) {
   const planned = c && c.gymPlan[dayKey(today())];
   const name = prefill?.name || (planned && !/^rest$/i.test(planned.focus) ? planned.focus : '');
   const exs = prefill?.exercises?.length ? prefill.exercises : [{}, {}, {}];
-  const names = new Set(COMMON_EXERCISES);
-  Store.clients.forEach(cl => cl.workouts.forEach(w => w.exercises.forEach(e => names.add(e.name))));
+  const templates = [...Store.templates].sort((a, b) => a.name.localeCompare(b.name));
   openSheet({
     title: 'Log workout',
     wide: true,
     html: `<form>
-      <datalist id="exerciseList">${[...names].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+      ${exerciseDatalist()}
       ${c ? `<input type="hidden" name="clientId" value="${c.id}">` : `<div class="field"><label>Client</label><select name="clientId" required>${clientOptions()}</select></div>`}
       <div class="field-row">
         <div class="field"><label>Workout name</label><input name="name" value="${esc(name)}" placeholder="e.g. Legs" required></div>
         <div class="field"><label>Date</label><input name="date" type="date" value="${today()}" required></div>
       </div>
-      <div class="chips-pick">${['Legs', 'Upper body', 'Push', 'Pull', 'Full body', 'Core', 'Cardio'].map(f => `<button type="button" data-action="pick-name" data-val="${f}">${f}</button>`).join('')}</div>
-      <div class="exercise-head"><span>Exercise</span><span>Sets</span><span>Reps</span><span>${unit()}</span><span></span></div>
-      <div id="exerciseRows">${exs.map(exerciseRow).join('')}</div>
-      <button type="button" class="btn btn-secondary btn-block btn-sm" data-action="add-exercise" style="margin:4px 0 16px">${icon('plus')}Add exercise</button>
+      ${templates.length ? `<div class="pick-label">${icon('bookmark')}Load a template</div>
+      <div class="chips-pick">${templates.map(tp => `<button type="button" data-action="load-template" data-id="${tp.id}">${esc(tp.name)}</button>`).join('')}</div>`
+      : `<div class="chips-pick">${['Legs', 'Upper body', 'Push', 'Pull', 'Full body', 'Core', 'Cardio'].map(f => `<button type="button" data-action="pick-name" data-val="${f}">${f}</button>`).join('')}</div>`}
+      ${exerciseEditor(exs)}
       <div class="field"><label>Notes</label><input name="notes" placeholder="How did it go?"></div>
+      <label class="check-field"><input type="checkbox" name="saveTemplate"><span>Also save as a template</span></label>
       <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('check')}Save workout</button></div>
     </form>`,
     onSubmit: (d, form) => {
-      const fd = new FormData(form);
-      const [n, s, r, w] = ['ex_name', 'ex_sets', 'ex_reps', 'ex_weight'].map(k => fd.getAll(k));
-      const exercises = n.map((name, i) => ({ name: name.trim(), sets: num(s[i]) ?? 0, reps: num(r[i]) ?? 0, weight: num(w[i]) ?? 0 })).filter(e => e.name);
+      const exercises = readExercises(form);
       if (!exercises.length) { toast('Add at least one exercise', true); return false; }
       const workout = { id: uid(), date: d.date, name: d.name.trim(), notes: d.notes.trim(), exercises };
       if (!save(() => Store.client(d.clientId).workouts.push(workout))) return false;
+      if (d.saveTemplate) saveAsTemplate(workout, true);
       const newPRs = prData(Store.client(d.clientId)).events.filter(e => e.workoutId === workout.id);
       if (newPRs.length === 1) celebrate(`🏆 New PR! ${newPRs[0].name} ${fmtLift(newPRs[0])}`);
       else if (newPRs.length > 1) celebrate(`🏆 ${newPRs.length} new PRs! ${newPRs.map(e => e.name).join(', ')}`);
@@ -1041,6 +1147,95 @@ function dayForm(c, day) {
   });
 }
 
+function saveAsTemplate(w, quiet = false) {
+  const existing = Store.templates.find(t => exKey(t.name) === exKey(w.name));
+  const exercises = w.exercises.map(({ name, sets, reps, weight }) => ({ name, sets, reps, weight }));
+  save(() => {
+    if (existing) existing.exercises = exercises;
+    else Store.templates.push({ id: uid(), name: w.name, notes: '', exercises });
+  }, quiet ? null : existing ? `Template “${w.name}” updated` : `Saved “${w.name}” as a template`);
+}
+
+function templateForm(tp) {
+  const editing = !!tp;
+  tp = tp || { name: '', notes: '', exercises: [{}, {}, {}] };
+  openSheet({
+    title: editing ? 'Edit template' : 'New template',
+    wide: true,
+    html: `<form>
+      ${exerciseDatalist()}
+      <div class="field"><label>Template name</label><input name="name" value="${esc(tp.name)}" placeholder="e.g. Push day A" required></div>
+      ${exerciseEditor(tp.exercises.length ? tp.exercises : [{}, {}, {}])}
+      <div class="field"><label>Notes</label><input name="notes" value="${esc(tp.notes)}" placeholder="e.g. Rest 90 s between sets"></div>
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-template" data-id="${tp.id}" aria-label="Delete template">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Save template' : 'Create template'}</button>
+      </div>
+    </form>`,
+    onSubmit: (d, form) => {
+      const exercises = readExercises(form);
+      if (!exercises.length) { toast('Add at least one exercise', true); return false; }
+      const data = { name: d.name.trim(), notes: d.notes.trim(), exercises };
+      save(() => {
+        if (editing) Object.assign(Store.templates.find(t => t.id === tp.id), data);
+        else Store.templates.push({ id: uid(), ...data });
+      }, editing ? 'Template saved' : 'Template created');
+      refresh();
+    },
+  });
+}
+
+function libraryExerciseForm(ex) {
+  const editing = !!ex;
+  ex = ex || { name: ui.libSearch.trim(), category: EX_CATEGORIES.includes(ui.libCat) ? ui.libCat : 'Legs', notes: '' };
+  openSheet({
+    title: editing ? 'Edit exercise' : 'Add exercise',
+    html: `<form>
+      <div class="field"><label>Name</label><input name="name" value="${esc(ex.name)}" placeholder="e.g. Landmine press" required></div>
+      <div class="field"><label>Muscle group</label><select name="category">${EX_CATEGORIES.map(c => `<option ${c === ex.category ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+      <div class="field"><label>Coaching cues</label><textarea name="notes" placeholder="e.g. Brace, ribs down, drive through the heels">${esc(ex.notes)}</textarea></div>
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-library-ex" data-id="${ex.id}" aria-label="Delete exercise">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Save' : 'Add exercise'}</button>
+      </div>
+    </form>`,
+    onSubmit: d => {
+      const data = { name: d.name.trim(), category: d.category, notes: d.notes.trim() };
+      const clash = allExercises().find(e => exKey(e.name) === exKey(data.name) && !(editing && e.id === ex.id));
+      if (clash && !clash.fromWorkouts) { toast(`${clash.name} is already in the library`, true); return false; }
+      save(() => {
+        if (editing) Object.assign(Store.customExercises.find(e => e.id === ex.id), data);
+        else Store.customExercises.push({ id: uid(), ...data });
+      }, editing ? 'Exercise saved' : `${data.name} added to your library`);
+      ui.libCat = 'All';
+      refresh();
+    },
+  });
+}
+
+function exerciseSheet(name) {
+  const e = allExercises().find(x => exKey(x.name) === exKey(name)) || { name, category: 'Other' };
+  const board = leaderboard(name);
+  openSheet({
+    title: e.name,
+    html: `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+        <span class="chip accent">${esc(e.category)}</span>${e.custom ? '<span class="chip">Your exercise</span>' : ''}
+      </div>
+      ${e.notes ? `<p style="margin:0 0 16px;white-space:pre-wrap">${esc(e.notes)}</p>` : ''}
+      <div class="section-title" style="margin-top:6px;font-size:16px">${icon('trophy', 'title-icon')}Client bests</div>
+      <div class="list" style="margin-bottom:16px">
+        ${board.length ? board.map((b, i) => `
+          <a class="row" href="#/client/${b.client.id}">
+            <span class="rank">${i + 1}</span>${avatar(b.client, 'sm')}
+            <div class="grow"><div class="title">${esc(b.client.name)}</div><div class="sub">${relDay(b.rec.date)}</div></div>
+            <b>${fmtLift(b.rec)}</b>
+          </a>`).join('') : `<p class="muted" style="margin:0">No client has logged this exercise yet.</p>`}
+      </div>
+      ${e.custom ? `<div class="sheet-actions"><button class="btn btn-secondary" data-action="edit-library-ex" data-id="${e.id}">${icon('edit')}Edit exercise</button></div>` : ''}`,
+  });
+}
+
 const PACK_PRESETS = [['Single session', 1], ['5 sessions', 5], ['10 sessions', 10], ['20 sessions', 20]];
 function packageForm(c) {
   const last = [...(c.packages || [])].sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -1129,6 +1324,7 @@ function quickAdd() {
       ${opt('log-workout', 'dumbbell', 'Log workout', 'Exercises, sets, reps & weight')}
       ${opt('add-session', 'calendar', 'Book session', 'Add to your schedule')}
       ${opt('add-client', 'users', 'Add client', 'Create a new client profile')}
+      ${opt('go-library', 'book', 'Templates & exercises', 'Your workout library')}
       ${clientId ? opt('add-checkin', 'scale', 'Add check-in', 'Weight & measurements') : ''}
       ${clientId ? opt('add-photo', 'camera', 'Progress photo', 'Upload a new picture') : ''}
       ${clientId ? opt('add-payment', 'wallet', 'Record payment', 'Money received from this client') : ''}
@@ -1261,6 +1457,44 @@ const actions = {
     refresh();
     $('#dayStrip').scrollLeft = left;
   },
+  'lib-tab': el => { ui.libTab = el.dataset.tab; refresh(); },
+  'lib-cat': el => {
+    ui.libCat = el.dataset.cat;
+    $$('[data-action=lib-cat]').forEach(b => b.classList.toggle('active', b === el));
+    $('#libList').innerHTML = exerciseListHTML();
+    hydrateIcons($('#libList'));
+  },
+  'go-library': () => { closeSheet(); location.hash = '#/library'; },
+  'add-starters': () => { save(() => Store.templates.push(...starterTemplates()), 'Starter templates added'); refresh(); },
+  'add-template': () => templateForm(),
+  'edit-template': el => templateForm(Store.templates.find(t => t.id === el.dataset.id)),
+  'use-template': el => workoutForm(null, Store.templates.find(t => t.id === el.dataset.id)),
+  'delete-template': el => {
+    const tp = Store.templates.find(t => t.id === el.dataset.id);
+    confirmSheet('Delete template?', `“${esc(tp.name)}” will be removed. Workouts already logged stay.`, 'Delete', () => {
+      save(s => { s.settings.templates = Store.templates.filter(t => t.id !== tp.id); }, 'Template deleted');
+      refresh();
+    });
+  },
+  'load-template': el => {
+    const tp = Store.templates.find(t => t.id === el.dataset.id), form = el.closest('form');
+    form.elements.name.value = tp.name;
+    const rows = $('#exerciseRows');
+    rows.innerHTML = tp.exercises.map(exerciseRow).join('');
+    hydrateIcons(rows);
+    $$('[data-action=load-template]', form).forEach(b => b.classList.toggle('on', b === el));
+  },
+  'workout-to-template': el => saveAsTemplate(currentClient().workouts.find(w => w.id === el.dataset.id)),
+  'add-library-ex': () => libraryExerciseForm(),
+  'edit-library-ex': el => libraryExerciseForm(Store.customExercises.find(e => e.id === el.dataset.id)),
+  'delete-library-ex': el => {
+    const ex = Store.customExercises.find(e => e.id === el.dataset.id);
+    confirmSheet('Delete exercise?', `“${esc(ex.name)}” will be removed from your library. Logged workouts are not changed.`, 'Delete', () => {
+      save(s => { s.settings.exercises = Store.customExercises.filter(e => e.id !== ex.id); }, 'Exercise deleted');
+      refresh();
+    });
+  },
+  'open-exercise': el => exerciseSheet(el.dataset.name),
   'add-package': el => packageForm(Store.client(el.dataset.id)),
   'add-payment': el => paymentForm(Store.client(el.dataset.id)),
   'pick-pack': el => {

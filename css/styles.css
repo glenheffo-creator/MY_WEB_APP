@@ -510,3 +510,16 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .toast.pr { background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 40px rgba(212, 255, 58, .35); animation: pr-pop .6s var(--spring); }
 @keyframes pr-pop { 0% { transform: translate(-50%, 20px) scale(.8); } 60% { transform: translate(-50%, 0) scale(1.06); } 100% { transform: translate(-50%, 0) scale(1); } }
 .pr-lift { color: var(--text); font-weight: 700; }
+
+/* ---------- Library ---------- */
+.nav-desktop { display: none; }
+@media (min-width: 900px) { .nav-desktop { display: flex; } }
+.seg-block { display: flex; width: 100%; }
+.seg-block button { flex: 1; }
+.template-row { min-width: 0; }
+.ex-row { width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; padding-top: 13px; padding-bottom: 13px; }
+.pick-label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--muted); margin-bottom: 8px; }
+.pick-label .i { width: 15px; height: 15px; color: var(--accent); }
+.chips-pick button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.rank { width: 22px; text-align: center; font-weight: 900; color: var(--muted); flex: none; }
+.setting .chev .i { width: 18px; height: 18px; }

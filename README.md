@@ -48,8 +48,9 @@ To set it up again: Netlify → **Add new site → Import an existing project �
 |---|---|
 | Home | Welcome message, today's sessions (tick them off), weekly stats, personal bests set this week, quick "Add client" / "Log workout" buttons, recent workouts |
 | Clients | Searchable list with photo, name, goal, next session and last workout. Flags clients who owe money or are low on sessions |
-| Client profile | Tabs: **Workouts** (log exercises, sets, reps, weight; history with PR badges; repeat a past workout; a celebration when a client sets a new personal best), **Progress** (weight, body fat and measurements with charts; a personal-bests board for every exercise), **Photos** (upload, tap two to compare side by side), **Meal plan** (meals with calories and protein against daily targets), **Gym plan** (Mon–Sun programme), **Payments** (sell session packages, record payments, see sessions left and money owed) |
+| Client profile | Tabs: **Workouts** (log exercises, sets, reps, weight, or load a template; history with PR badges; save any workout as a template; repeat a past workout; a celebration when a client sets a new personal best), **Progress** (weight, body fat and measurements with charts; a personal-bests board for every exercise), **Photos** (upload, tap two to compare side by side), **Meal plan** (meals with calories and protein against daily targets), **Gym plan** (Mon–Sun programme), **Payments** (sell session packages, record payments, see sessions left and money owed) |
 | Schedule | Book sessions and see them by day |
+| Library | **Templates** (save a workout once, load it for any client in one tap; starter templates included) and an **exercise library** (75+ exercises by muscle group, add your own with coaching cues, see every client's best on each exercise). On a phone, open it from Settings or the + button |
 | Settings | Your name, kg/lb, currency (£/$/€), account and sign out, export/import a backup, reset or delete data |
 
 ## Good to know
