@@ -492,3 +492,21 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .row-icon .i { width: 20px; height: 20px; }
 .check-field { display: flex; align-items: center; gap: 10px; font-weight: 600; margin: 2px 0 16px; cursor: pointer; }
 .check-field input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* ---------- Personal bests ---------- */
+.section-title .title-icon { width: 20px; height: 20px; color: var(--accent); margin-right: 8px; }
+.section-title:has(.title-icon) { justify-content: flex-start; }
+.section-title:has(.title-icon) > span:last-child { margin-left: auto; }
+.pr-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 800; vertical-align: 1px; }
+.pr-badge .i { width: 11px; height: 11px; }
+.pr-chip { padding: 2px 8px; margin-left: 6px; vertical-align: 2px; font-size: 11px; }
+.pr-chip .i { width: 12px; height: 12px; }
+.pr-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+@media (min-width: 900px) { .pr-grid { grid-template-columns: repeat(3, 1fr); } }
+.pr-card { padding: 14px; min-width: 0; }
+.pr-name { font-size: 13px; font-weight: 700; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pr-value { font-size: 20px; font-weight: 900; letter-spacing: -.02em; margin: 4px 0 2px; }
+.pr-meta { font-size: 12px; color: var(--muted); font-weight: 600; }
+.toast.pr { background: var(--accent); color: var(--accent-ink); box-shadow: 0 10px 40px rgba(212, 255, 58, .35); animation: pr-pop .6s var(--spring); }
+@keyframes pr-pop { 0% { transform: translate(-50%, 20px) scale(.8); } 60% { transform: translate(-50%, 0) scale(1.06); } 100% { transform: translate(-50%, 0) scale(1); } }
+.pr-lift { color: var(--text); font-weight: 700; }

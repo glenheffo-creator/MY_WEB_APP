@@ -15,6 +15,7 @@ const ui = {
   scheduleDay: today(),
   photoSel: [],
   openWorkouts: new Set(),
+  allPRs: false,
   search: '',
   navigated: false,
 };
@@ -56,6 +57,33 @@ function nextSession(clientId) {
   return Store.sessions.filter(s => s.clientId === clientId && s.date >= t && !s.done).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
 }
 const sortedProgress = c => [...c.progress].sort((a, b) => a.date.localeCompare(b.date));
+
+// ---------- Personal bests ----------
+const exKey = n => (n || '').trim().toLowerCase();
+/** A set beats the record if it is heavier, or the same weight for more reps (bodyweight: more reps). */
+const beats = (e, b) => e.weight > b.weight || (e.weight === b.weight && e.reps > b.reps);
+/**
+ * Walks a client's workouts in date order. Returns each exercise's best and first entry,
+ * and every time a record was broken (the first time an exercise is logged is not a PR).
+ */
+function prData(c) {
+  const best = new Map(), first = new Map(), events = [];
+  [...c.workouts].sort((a, b) => a.date.localeCompare(b.date)).forEach(w => w.exercises.forEach((e, i) => {
+    const k = exKey(e.name);
+    if (!k) return;
+    const rec = { name: e.name.trim(), weight: +e.weight || 0, reps: +e.reps || 0, date: w.date, workoutId: w.id, i };
+    const b = best.get(k);
+    if (!b) { best.set(k, rec); first.set(k, rec); return; }
+    if (beats(rec, b)) { events.push({ ...rec, prev: b }); best.set(k, rec); }
+  }));
+  return { best, first, events };
+}
+const fmtLift = r => (r.weight > 0 ? `${r.weight} ${unit()} × ${r.reps}` : `${r.reps} reps`);
+function prGain(r, prev) {
+  if (r.weight > prev.weight && prev.weight > 0) return `+${+(r.weight - prev.weight).toFixed(2)} ${unit()}`;
+  if (r.weight === prev.weight && r.reps > prev.reps) return `+${r.reps - prev.reps} rep${r.reps - prev.reps === 1 ? '' : 's'}`;
+  return r.weight > 0 && prev.weight === 0 ? 'First weighted' : '';
+}
 
 // ---------- Packages & payments ----------
 const currency = () => Store.settings.currency || '£';
@@ -185,6 +213,8 @@ function pageHome() {
     ${stat('bolt', vol, `Volume lifted (${unit()})`, 3)}
   </div>
 
+  ${homePRs()}
+
   <div class="grid grid-md-2" style="gap:0 24px">
     <div>
       <div class="section-title">Today's sessions <a href="#/schedule">Schedule</a></div>
@@ -204,6 +234,24 @@ function pageHome() {
           </a>`).join('') : empty('dumbbell', 'No workouts yet', 'Logged workouts will show up here.')}
       </div>
     </div>
+  </div>`;
+}
+
+function homePRs() {
+  const start = weekStart();
+  const prs = Store.clients.flatMap(c => prData(c).events.filter(e => e.date >= start).map(e => ({ ...e, client: c })))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  if (!prs.length) return '';
+  const shown = prs.slice(0, 5);
+  return `
+  <div class="section-title">${icon('trophy', 'title-icon')}PRs this week <span class="muted small">${prs.length} new</span></div>
+  <div class="list stagger">
+    ${shown.map((e, i) => `
+      <a class="row" href="#/client/${e.client.id}" style="--i:${i}">
+        ${avatar(e.client, 'sm')}
+        <div class="grow"><div class="title">${esc(e.name)}</div><div class="sub"><b class="pr-lift">${fmtLift(e)}</b> · ${esc(e.client.name)} · ${relDay(e.date)}</div></div>
+        ${prGain(e, e.prev) ? `<span class="chip accent">${icon('trophy')}${prGain(e, e.prev)}</span>` : `<span class="chip accent">${icon('trophy')}PR</span>`}
+      </a>`).join('')}
   </div>`;
 }
 
@@ -338,18 +386,20 @@ function refreshTab() {
 // --- Workouts tab
 function workoutsTab(c) {
   const list = [...c.workouts].sort((a, b) => b.date.localeCompare(a.date));
+  const prs = new Set(prData(c).events.map(e => `${e.workoutId}:${e.i}`));
   return `
   <button class="btn btn-primary btn-block" data-action="log-workout" data-id="${c.id}">${icon('plus')}Log workout</button>
   <div class="section-title">History <span class="muted small">${list.length} logged</span></div>
   <div class="list stagger">
     ${list.length ? list.map((w, i) => {
       const d = toDate(w.date), open = ui.openWorkouts.has(w.id);
+      const prCount = w.exercises.filter((_, j) => prs.has(`${w.id}:${j}`)).length;
       return `
       <div class="card workout ${open ? 'open' : ''}" style="--i:${Math.min(i, 8)}">
         <div class="workout-head" data-action="toggle-workout" data-id="${w.id}">
           <div class="workout-date"><b>${d.getDate()}</b><span>${d.toLocaleDateString(undefined, { month: 'short' })}</span></div>
           <div class="grow" style="flex:1;min-width:0">
-            <div class="title" style="font-weight:800">${esc(w.name)}</div>
+            <div class="title" style="font-weight:800">${esc(w.name)}${prCount ? ` <span class="chip accent pr-chip">${icon('trophy')}${prCount} PR${prCount > 1 ? 's' : ''}</span>` : ''}</div>
             <div class="sub muted small">${w.exercises.length} exercises · ${fmtNum(volume(w))} ${unit()} volume · ${relDay(w.date)}</div>
           </div>
           <span class="toggle">${icon('down')}</span>
@@ -357,7 +407,7 @@ function workoutsTab(c) {
         <div class="workout-body"><div>
           <table class="ex-table">
             <thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Weight</th></tr></thead>
-            <tbody>${w.exercises.map(e => `<tr><td>${esc(e.name)}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody>
+            <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge" title="Personal best">${icon('trophy')}PR</span>` : ''}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody>
           </table>
           <div class="workout-foot">
             <span class="muted small">${w.notes ? esc(w.notes) : fmtLong(w.date)}</span>
@@ -395,6 +445,7 @@ function progressTab(c) {
     </div>` : ''}
     <div class="chart-wrap" id="chart"></div>
   </div>
+  ${prBoard(c)}
   <div class="section-title">Check-ins <span class="muted small">${rows.length}</span></div>
   ${rows.length ? `
   <div class="card" style="padding:6px 10px">
@@ -404,6 +455,26 @@ function progressTab(c) {
         <td><button class="icon-btn plain" style="width:32px;height:32px" data-action="delete-checkin" data-id="${r.id}" aria-label="Delete check-in">${icon('trash')}</button></td></tr>`).join('')}</tbody>
     </table></div>
   </div>` : empty('trend', 'No check-ins yet', 'Add weight and measurements to see progress charts.')}`;
+}
+
+function prBoard(c) {
+  const { best, first } = prData(c);
+  const list = [...best.entries()].sort((a, b) => b[1].date.localeCompare(a[1].date) || a[1].name.localeCompare(b[1].name));
+  if (!list.length) return '';
+  const shown = ui.allPRs ? list : list.slice(0, 6);
+  return `
+  <div class="section-title">${icon('trophy', 'title-icon')}Personal bests <span class="muted small">${list.length} exercise${list.length === 1 ? '' : 's'}</span></div>
+  <div class="pr-grid stagger">
+    ${shown.map(([k, r], i) => {
+      const f = first.get(k), gain = f && f !== r ? prGain(r, f) : '';
+      return `<div class="card pr-card" style="--i:${Math.min(i, 8)}">
+        <div class="pr-name">${esc(r.name)}</div>
+        <div class="pr-value">${fmtLift(r)}</div>
+        <div class="pr-meta">${relDay(r.date)}${gain ? ` · <span class="pos">${gain}</span> since first` : ''}</div>
+      </div>`;
+    }).join('')}
+  </div>
+  ${list.length > 6 ? `<button class="btn btn-ghost btn-block btn-sm" data-action="toggle-prs" style="margin-top:6px">${ui.allPRs ? 'Show fewer' : `Show all ${list.length}`}</button>` : ''}`;
 }
 
 function drawChart() {
@@ -665,9 +736,18 @@ function toast(msg, error = false) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.toggle('error', error);
+  t.classList.remove('pr');
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), error ? 4200 : 2200);
+}
+
+function celebrate(msg) {
+  toast(msg);
+  const t = $('#toast');
+  t.classList.remove('pr'); void t.offsetWidth; t.classList.add('pr');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show', 'pr'), 4000);
 }
 
 function confirmSheet(title, message, label, onYes) {
@@ -823,7 +903,11 @@ function workoutForm(clientId, prefill) {
       const exercises = n.map((name, i) => ({ name: name.trim(), sets: num(s[i]) ?? 0, reps: num(r[i]) ?? 0, weight: num(w[i]) ?? 0 })).filter(e => e.name);
       if (!exercises.length) { toast('Add at least one exercise', true); return false; }
       const workout = { id: uid(), date: d.date, name: d.name.trim(), notes: d.notes.trim(), exercises };
-      if (!save(() => Store.client(d.clientId).workouts.push(workout), 'Workout logged 💪')) return false;
+      if (!save(() => Store.client(d.clientId).workouts.push(workout))) return false;
+      const newPRs = prData(Store.client(d.clientId)).events.filter(e => e.workoutId === workout.id);
+      if (newPRs.length === 1) celebrate(`🏆 New PR! ${newPRs[0].name} ${fmtLift(newPRs[0])}`);
+      else if (newPRs.length > 1) celebrate(`🏆 ${newPRs.length} new PRs! ${newPRs.map(e => e.name).join(', ')}`);
+      else toast('Workout logged 💪');
       ui.openWorkouts.add(workout.id);
       if (route().page === 'client' && route().id === d.clientId) { ui.clientTab = 'workouts'; refresh(); }
       else if (route().page === 'client') location.hash = `#/client/${d.clientId}`;
@@ -1125,6 +1209,7 @@ const actions = {
     refresh();
   }),
   tab: el => switchTab(el.dataset.tab),
+  'toggle-prs': () => { ui.allPRs = !ui.allPRs; refreshTab(); },
   metric: el => { ui.metric = el.dataset.metric; refreshTab(); },
   'add-checkin': el => checkinForm(Store.client(el.dataset.id || route().id)),
   'delete-checkin': el => confirmSheet('Delete check-in?', 'These measurements will be removed.', 'Delete', () => {
