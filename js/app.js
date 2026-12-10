@@ -618,7 +618,7 @@ function workoutsTab(c) {
             <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge" title="Personal best">${icon('trophy')}PR</span>` : ''}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody>
           </table>
           <div class="workout-foot">
-            <span class="muted small">${w.notes ? esc(w.notes) : fmtLong(w.date)}</span>
+            <span class="muted small">${w.notes ? esc(w.notes) : fmtLong(w.date)}${w.voiceNote ? `<span class="voice-note">${icon('mic')}“${esc(w.voiceNote)}”</span>` : ''}</span>
             <span style="display:flex">
               <button class="icon-btn plain" style="color:var(--muted)" data-action="workout-to-template" data-id="${w.id}" aria-label="Save as template" title="Save as template">${icon('bookmark')}</button>
               <button class="icon-btn plain" style="color:var(--muted)" data-action="repeat-workout" data-id="${w.id}" aria-label="Repeat workout" title="Log again">${icon('refresh')}</button>
@@ -1176,6 +1176,7 @@ function openSheet({ title, html, onSubmit, wide = false }) {
   if (matchMedia('(min-width: 900px)').matches) setTimeout(() => $('#sheetBody input:not([type=hidden]):not([type=file]), #sheetBody select')?.focus(), 200);
 }
 function closeSheet() {
+  if (typeof Voice !== 'undefined') Voice.stop();
   $('#sheet').classList.remove('open');
   $('#sheetBackdrop').classList.remove('open');
   document.body.style.overflow = '';
@@ -1365,6 +1366,75 @@ function exerciseRow(e = {}) {
   </div>`;
 }
 
+// ---------- Voice logging ----------
+function voiceBox() {
+  return `
+      <div class="voice-box">
+        <div class="voice-top">
+          <button type="button" class="btn ${Voice.supported ? 'btn-primary' : 'btn-secondary'} voice-btn" data-action="voice-toggle">${icon('mic')}<span>${Voice.supported ? 'Speak your sets' : 'Voice not available here'}</span></button>
+          <span class="muted small voice-hint">${Voice.supported ? 'e.g. “Bench press 3 sets of 10 at 60 kilos, then squats 4 by 8 at 100”' : 'Tap the box and use your keyboard’s 🎤 dictation instead'}</span>
+        </div>
+        <textarea name="voiceNote" id="voiceText" rows="2" placeholder="What was said appears here. You can also type or dictate, then tap “Fill in exercises”."></textarea>
+        <div class="voice-foot"><span class="muted small" id="voiceStatus"></span>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="voice-parse">${icon('check')}Fill in exercises</button></div>
+      </div>`;
+}
+
+/** Reads the voice box and fills the exercise rows (empty rows first, then new ones). */
+function fillFromVoice(quiet = false) {
+  const text = ($('#voiceText')?.value || '').trim();
+  if (!text) { if (!quiet) toast('Say or type your sets first', true); return 0; }
+  const found = Voice.parse(text, { names: allExercises().map(e => e.name), unit: unit() });
+  if (!found.length) { toast('Couldn’t find any exercises in that. Try “squats 4 by 8 at 100”.', true); return 0; }
+  const rows = $('#exerciseRows');
+  const rowKey = r => ['ex_name', 'ex_sets', 'ex_reps', 'ex_weight'].map(n => r.querySelector(`[name=${n}]`).value.trim().toLowerCase()).join('|');
+  const filled = new Set($$('.exercise-row', rows).filter(r => r.querySelector('[name=ex_name]').value.trim()).map(rowKey));
+  const added = [];
+  found.forEach(e => {
+    const key = [e.name.toLowerCase(), e.sets, e.reps, e.weight].join('|');
+    if (filled.has(key)) return; // already filled in from an earlier pass
+    filled.add(key);
+    const emptyRow = $$('.exercise-row', rows).find(r => !r.querySelector('[name=ex_name]').value.trim());
+    const tmp = document.createElement('div');
+    tmp.innerHTML = exerciseRow(e);
+    const row = tmp.firstElementChild;
+    if (emptyRow) emptyRow.replaceWith(row); else rows.appendChild(row);
+    added.push(row);
+  });
+  hydrateIcons(rows);
+  added.forEach(r => r.classList.add('flash'));
+  if (added.length) toast(`Added ${added.length} exercise${added.length === 1 ? '' : 's'} from your voice note. Check them before saving.`);
+  else if (!quiet) toast('Those exercises are already filled in');
+  return added.length;
+}
+
+function voiceToggle() {
+  const btn = $('[data-action=voice-toggle]'), box = $('#voiceText'), status = $('#voiceStatus');
+  if (!btn || !box) return;
+  if (!Voice.supported) { box.focus(); toast('Use your keyboard’s microphone key to dictate into the box, then tap “Fill in exercises”'); return; }
+  if (Voice.listening()) { Voice.stop(); return; }
+  const before = box.value.trim();
+  const ok = Voice.start({
+    onText: (fin, interim) => {
+      box.value = [before, fin].filter(Boolean).join(', ');
+      status.textContent = interim ? `Hearing: “${interim}”` : 'Listening…';
+    },
+    onEnd: err => {
+      btn.classList.remove('recording');
+      btn.querySelector('span').textContent = 'Speak your sets';
+      if (err === 'not-allowed' || err === 'service-not-allowed') { status.textContent = ''; toast('Microphone blocked. Allow it for this site in your browser settings.', true); return; }
+      if (err === 'no-speech') { status.textContent = 'Didn’t hear anything. Tap the mic to try again.'; return; }
+      if (err === 'network') { status.textContent = ''; toast('Voice needs an internet connection', true); return; }
+      status.textContent = '';
+      if (box.value.trim() !== before) fillFromVoice(true);
+    },
+  });
+  if (!ok) { toast('Couldn’t start the microphone', true); return; }
+  btn.classList.add('recording');
+  btn.querySelector('span').textContent = 'Stop';
+  status.textContent = 'Listening…';
+}
+
 function workoutForm(clientId, prefill) {
   const c = clientId && Store.client(clientId);
   if (!Store.clients.length) { toast('Add a client first'); return clientForm(); }
@@ -1385,6 +1455,7 @@ function workoutForm(clientId, prefill) {
       ${templates.length ? `<div class="pick-label">${icon('bookmark')}Load a template</div>
       <div class="chips-pick">${templates.map(tp => `<button type="button" data-action="load-template" data-id="${tp.id}">${esc(tp.name)}</button>`).join('')}</div>`
       : `<div class="chips-pick">${['Legs', 'Upper body', 'Push', 'Pull', 'Full body', 'Core', 'Cardio'].map(f => `<button type="button" data-action="pick-name" data-val="${f}">${f}</button>`).join('')}</div>`}
+      ${voiceBox()}
       ${exerciseEditor(exs)}
       <div class="field"><label>Notes</label><input name="notes" placeholder="How did it go?"></div>
       <label class="check-field"><input type="checkbox" name="saveTemplate"><span>Also save as a template</span></label>
@@ -1393,7 +1464,9 @@ function workoutForm(clientId, prefill) {
     onSubmit: (d, form) => {
       const exercises = readExercises(form);
       if (!exercises.length) { toast('Add at least one exercise', true); return false; }
+      Voice.stop();
       const workout = { id: uid(), date: d.date, name: d.name.trim(), notes: d.notes.trim(), exercises };
+      if (d.voiceNote && d.voiceNote.trim()) workout.voiceNote = d.voiceNote.trim();
       if (!save(() => Store.client(d.clientId).workouts.push(workout))) return false;
       if (d.saveTemplate) saveAsTemplate(workout, true);
       const newPRs = prData(Store.client(d.clientId)).events.filter(e => e.workoutId === workout.id);
@@ -1870,6 +1943,7 @@ function quickAdd() {
     title: 'Quick add',
     html: `<div class="list stagger" style="padding-bottom:8px">
       ${opt('log-workout', 'dumbbell', 'Log workout', 'Exercises, sets, reps & weight')}
+      ${opt('voice-workout', 'mic', 'Log workout by voice', 'Say your sets, reps and weights')}
       ${opt('add-session', 'calendar', 'Book session', 'Add to your schedule')}
       ${opt('add-client', 'users', 'Add client', 'Create a new client profile')}
       ${opt('go-library', 'book', 'Templates & exercises', 'Your workout library')}
@@ -2064,6 +2138,9 @@ const actions = {
     hydrateIcons(rows);
     $$('[data-action=load-template]', form).forEach(b => b.classList.toggle('on', b === el));
   },
+  'voice-toggle': () => voiceToggle(),
+  'voice-parse': () => fillFromVoice(),
+  'voice-workout': el => { workoutForm(el.dataset.id || (route().page === 'client' ? route().id : null)); if (Voice.supported) voiceToggle(); else setTimeout(() => $('#voiceText')?.focus(), 300); },
   'workout-to-template': el => saveAsTemplate(currentClient().workouts.find(w => w.id === el.dataset.id)),
   'add-library-ex': () => libraryExerciseForm(),
   'edit-library-ex': el => libraryExerciseForm(Store.customExercises.find(e => e.id === el.dataset.id)),

@@ -675,3 +675,19 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .mini-bar { width: 70px; flex: none; height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
 .mini-bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width 1s var(--ease); }
 [data-for][hidden] { display: none !important; }
+
+/* ---------- Voice logging ---------- */
+.voice-box { border: 1px dashed var(--border); border-radius: var(--radius-sm); padding: 12px; margin: 0 0 16px; background: var(--surface); }
+.voice-top { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.voice-btn { flex: none; }
+.voice-btn.recording { background: var(--danger); color: #fff; animation: rec 1.4s infinite; }
+@keyframes rec { 0% { box-shadow: 0 0 0 0 rgba(255, 92, 99, .55); } 70% { box-shadow: 0 0 0 12px rgba(255, 92, 99, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 92, 99, 0); } }
+.voice-hint { line-height: 1.35; }
+.voice-box textarea { width: 100%; min-height: 64px; resize: vertical; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); padding: 10px 12px; font-size: 15px; }
+.voice-box textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.voice-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.voice-note { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-style: italic; }
+.voice-note .i { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--accent); }
+.exercise-row.flash { animation: rowFlash 1.2s var(--ease); border-radius: 12px; }
+@keyframes rowFlash { 0% { background: var(--accent-soft); } 100% { background: transparent; } }
+@media (max-width: 520px) { .voice-top { flex-direction: column; align-items: stretch; } .voice-hint { text-align: center; } }
