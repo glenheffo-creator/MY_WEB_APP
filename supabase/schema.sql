@@ -1,5 +1,5 @@
 -- ===========================================================================
--- PT Client Manager: database setup for Supabase
+-- Track3D: database setup for Supabase
 -- Paste this whole file into Supabase → SQL Editor → New query → Run.
 -- It is safe to run more than once.
 -- ===========================================================================

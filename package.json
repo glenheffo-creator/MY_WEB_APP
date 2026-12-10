@@ -1,7 +1,7 @@
 {
-  "name": "pt-client-manager",
+  "name": "track3d",
   "version": "1.0.0",
-  "description": "Client manager for personal trainers. Stores data in the browser.",
+  "description": "Track3D: client management for personal trainers.",
   "private": true,
   "scripts": {
     "start": "node server.js"

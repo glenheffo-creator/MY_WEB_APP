@@ -276,7 +276,7 @@ const Auth = {
     closeSheet();
     const el = document.getElementById('auth');
     el.hidden = false;
-    const brand = `<div class="auth-brand"><span class="brand-mark"></span><span>PT<b>Clients</b></span></div>`;
+    const brand = `<div class="auth-brand"><span class="brand-mark"></span><span>Track<b>3D</b></span></div>`;
     const err = message ? `<div class="auth-error" role="alert">${esc(message)}</div>` : '';
     const screens = {
       loading: `<div class="auth-card center">${brand}<div class="spinner"></div><p class="muted">${esc(message)}</p></div>`,

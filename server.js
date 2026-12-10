@@ -31,5 +31,5 @@ http.createServer((req, res) => {
     res.end(data);
   });
 }).listen(PORT, '0.0.0.0', () => {
-  console.log(`\n  PT Client Manager is running →  http://localhost:${PORT}\n`);
+  console.log(`\n  Track3D is running →  http://localhost:${PORT}\n`);
 });

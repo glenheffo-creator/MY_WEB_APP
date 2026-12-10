@@ -1,4 +1,4 @@
-# PT Client Manager
+# Track3D
 
 A mobile-friendly web app for personal trainers to manage clients, workouts, progress, photos, meal plans and weekly gym plans.
 
