@@ -303,3 +303,12 @@ begin
     alter publication supabase_realtime add table public.messages;
   end if;
 end $$;
+
+-- ===========================================================================
+-- The secret key (service_role) is used only by the invite helper on the
+-- server. Newer Supabase projects don't grant it access to tables made in
+-- SQL, so grant it here. It never reaches the browser.
+-- ===========================================================================
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.clients, public.sessions, public.trainer_settings,
+  public.client_accounts, public.client_entries, public.messages to service_role;
