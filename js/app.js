@@ -476,7 +476,7 @@ function workoutsTab(c) {
         <div class="workout-body"><div>
           <table class="ex-table">
             <thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Weight</th></tr></thead>
-            <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge" title="Personal best">${icon('trophy')}PR</span>` : ''}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody>
+            <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge" title="Personal best">${icon('trophy')}PR</span>` : ''}${exDetailHTML(e)}</td><td>${e.sets}</td><td>${repsCell(e)}</td><td>${weightCell(e)}</td></tr>`).join('')}</tbody>
           </table>
           <div class="workout-foot">
             <span class="muted small">${w.notes ? esc(w.notes) : fmtLong(w.date)}${w.voiceNote ? `<span class="voice-note">${icon('mic')}“${esc(w.voiceNote)}”</span>` : ''}</span>
@@ -633,7 +633,24 @@ function mealsTab(c) {
 // --- Gym plan tab
 function gymTab(c) {
   const tk = dayKey(today());
+  const pws = activePrescribed(c);
   return `
+  <div class="section-title" style="margin-top:0">Workouts <span class="muted small">${pws.length ? 'In their app to follow and record' : ''}</span></div>
+  <button class="btn btn-primary btn-block" data-action="new-pw" data-id="${c.id}">${icon('plus')}New workout</button>
+  <div class="list stagger" style="margin-top:12px">
+    ${pws.length ? pws.map((p, i) => `
+    <div class="card pw-card" style="--i:${Math.min(i, 8)}">
+      <div class="pw-head">
+        <div class="grow"><div class="title">${esc(p.name)}</div><div class="sub muted small">${esc(scheduleText(p))} · ${p.exercises.length} exercise${p.exercises.length === 1 ? '' : 's'}${workoutsForDay(c).includes(p) ? ' · <b class="accent-text">Today</b>' : ''}</div></div>
+        <button class="btn btn-primary btn-sm" data-action="start-pw" data-id="${p.id}">${icon('dumbbell')}Start</button>
+        <button class="icon-btn plain" style="color:var(--muted)" data-action="copy-pw" data-id="${p.id}" aria-label="Give to other clients" title="Give to other clients">${icon('copy')}</button>
+        <button class="icon-btn plain" style="color:var(--muted)" data-action="edit-pw" data-id="${p.id}" aria-label="Edit workout">${icon('edit')}</button>
+      </div>
+      ${p.notes ? `<div class="rec-coach">${icon('edit')}${esc(p.notes)}</div>` : ''}
+      <div class="pw-preview">${pwPreviewHTML(p)}</div>
+    </div>`).join('') : `<p class="muted small" style="margin:0 2px">Build workouts with supersets, tempo, rest and notes. ${esc(c.name.split(' ')[0])} sees them in their app, with what they lifted last time, and records every set.</p>`}
+  </div>
+  <div class="section-title">Weekly plan</div>
   <p class="muted" style="margin:0 0 14px">Weekly programme. Tap a day to edit it.</p>
   <div class="week stagger">
     ${DAYS.map((d, i) => {
@@ -1589,6 +1606,140 @@ function dayForm(c, day) {
   });
 }
 
+// ---------- Prescribed workouts ----------
+function pexCard(e = {}) {
+  const tr = trackOf(e);
+  const f = (key, label, ph, cls = '', type = 'text') => `<label class="${cls}"><span>${label}</span><input class="input" data-f="${key}" ${type === 'number' ? 'type="number" inputmode="numeric" min="0"' : ''} placeholder="${esc(ph)}" value="${esc(e[key] ?? '')}"></label>`;
+  return `<div class="pex card ${e.joined ? 'joined' : ''}" data-track="${tr}">
+    <div class="pex-top">
+      <span class="pex-label">A</span>
+      <label class="pex-join"><input type="checkbox" data-f="joined" ${e.joined ? 'checked' : ''}><span>${icon('link')}Superset with the one above</span></label>
+      <span class="pex-moves">
+        <button type="button" class="icon-btn plain" data-action="pex-up" aria-label="Move up">${icon('up')}</button>
+        <button type="button" class="icon-btn plain" data-action="pex-down" aria-label="Move down">${icon('down')}</button>
+        <button type="button" class="icon-btn plain" data-action="pex-del" aria-label="Remove exercise">${icon('x')}</button>
+      </span>
+    </div>
+    <input class="input pex-name" data-f="name" list="exerciseList" placeholder="Exercise" value="${esc(e.name || '')}" autocomplete="off">
+    <div class="pex-grid">
+      <label><span>Record</span><select class="input" data-f="track">${Object.entries(TRACKS).map(([k, t]) => `<option value="${k}" ${k === tr ? 'selected' : ''}>${t.label}</option>`).join('')}</select></label>
+      ${f('sets', 'Sets', '3', '', 'number')}
+      ${f('reps', 'Reps', '8-10', 'f-reps')}
+      ${f('weight', `Weight (${unit()})`, '60', 'f-weight')}
+      ${f('time', 'Time', '0:45', 'f-time')}
+      ${f('distance', 'Metres', '500', 'f-distance', 'number')}
+      ${f('tempo', 'Tempo', '3-1-1-0')}
+      ${f('rest', 'Rest', '90s')}
+    </div>
+    <div class="rec-note"><input class="input" data-f="notes" placeholder="Coaching cues or notes" value="${esc(e.notes || '')}" maxlength="300"><button type="button" class="icon-btn plain rec-mic" data-rec="dictate" aria-label="Speak a note">${icon('mic')}</button></div>
+  </div>`;
+}
+/** Re-letter exercise cards (A, B1, B2 …) after any change. */
+function relabelPex() {
+  const cards = $$('#pexList .pex');
+  const groups = exerciseGroups(cards.map((el, i) => ({ joined: i > 0 && el.querySelector('[data-f=joined]').checked })));
+  groups.forEach(g => g.items.forEach(x => {
+    const el = cards[x.i];
+    el.querySelector('.pex-label').textContent = g.kind ? `${x.label} · ${g.kind}` : x.label;
+    el.classList.toggle('joined', x.i > 0 && x.e.joined);
+    el.classList.toggle('in-group', !!g.kind);
+  }));
+}
+function readPex(form) {
+  return $$('.pex', form).map((el, i) => {
+    const v = k => el.querySelector(`[data-f=${k}]`).value.trim();
+    const e = { id: uid(), name: v('name'), track: v('track'), sets: num(v('sets')) ?? '', reps: v('reps'), weight: v('weight'), time: v('time'), distance: num(v('distance')) ?? '', tempo: v('tempo'), rest: v('rest'), notes: v('notes') };
+    if (i > 0 && el.querySelector('[data-f=joined]').checked) e.joined = true;
+    Object.keys(e).forEach(k => { if (e[k] === '') delete e[k]; });
+    return e;
+  }).filter(e => e.name).map((e, i) => (i === 0 ? (delete e.joined, e) : e));
+}
+function prescribedForm(c, p) {
+  const editing = !!p;
+  p = p || { name: '', days: [], exercises: [{}, {}, {}], notes: '' };
+  const templates = [...Store.templates].sort((a, b) => a.name.localeCompare(b.name));
+  const others = Store.clients.filter(x => x.id !== c.id).sort((a, b) => a.name.localeCompare(b.name));
+  openSheet({
+    title: editing ? 'Edit workout' : 'New workout',
+    wide: true,
+    html: `<form class="pw-editor">
+      ${exerciseDatalist()}
+      <div class="field-row">
+        <div class="field"><label>Workout name</label><input name="name" value="${esc(p.name)}" placeholder="e.g. Lower body A" required></div>
+        <div class="field"><label>Only on this date (optional)</label><input name="date" type="date" value="${esc(p.date || '')}"></div>
+      </div>
+      <div class="pick-label">${icon('calendar')}Days of the week</div>
+      <div class="chips-pick day-pick">${DAYS.map(d => `<label><input type="checkbox" name="days" value="${d}" ${(p.days || []).includes(d) ? 'checked' : ''}><span>${DAY_NAMES[d].slice(0, 3)}</span></label>`).join('')}</div>
+      ${templates.length ? `<div class="pick-label">${icon('bookmark')}Start from a template</div>
+      <div class="chips-pick">${templates.map(tp => `<button type="button" data-action="pw-template" data-id="${tp.id}">${esc(tp.name)}</button>`).join('')}</div>` : ''}
+      <div class="field"><label>Notes for the whole workout</label>
+        <div class="rec-note"><textarea name="notes" rows="2" placeholder="e.g. Warm up 10 min. Keep rest strict.">${esc(p.notes || '')}</textarea><button type="button" class="icon-btn plain rec-mic" data-rec="dictate" aria-label="Speak a note">${icon('mic')}</button></div></div>
+      <p class="muted small" style="margin:0 0 10px">Tick <b>Superset with the one above</b> to group exercises: 2 make a superset, 3 a tri-set, 4 or more a giant set.</p>
+      <div id="pexList">${p.exercises.map(pexCard).join('')}</div>
+      <button type="button" class="btn btn-secondary btn-block btn-sm" data-action="pex-add" style="margin:4px 0 16px">${icon('plus')}Add exercise</button>
+      ${!editing && others.length ? `<details class="assign"><summary>${icon('users')}Also give this workout to other clients (semi-private)</summary>
+        <div class="assign-list">${others.map(o => `<label><input type="checkbox" name="assign" value="${o.id}"><span>${esc(o.name)}</span></label>`).join('')}</div></details>` : ''}
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-pw" data-id="${p.id}" aria-label="Delete workout">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Save changes' : 'Save workout'}</button>
+      </div>
+    </form>`,
+    onSubmit: (d, form) => {
+      const exercises = readPex(form);
+      if (!exercises.length) { toast('Add at least one exercise', true); return false; }
+      const fd = new FormData(form);
+      const data = { name: d.name.trim(), days: fd.getAll('days'), date: d.date || '', notes: d.notes.trim(), exercises, updatedAt: new Date().toISOString() };
+      const assign = fd.getAll('assign');
+      if (!save(() => {
+        const cl = Store.client(c.id);
+        cl.prescribed ||= [];
+        if (editing) Object.assign(cl.prescribed.find(x => x.id === p.id), data);
+        else cl.prescribed.push({ id: uid(), ...data });
+        assign.forEach(id => { const o = Store.client(id); if (o) (o.prescribed ||= []).push({ id: uid(), ...structuredClone(data) }); });
+      }, editing ? 'Workout updated' : assign.length ? `Workout saved for ${assign.length + 1} clients` : 'Workout saved')) return false;
+      refresh();
+    },
+  });
+  relabelPex();
+}
+function copyPrescribedSheet(c, p) {
+  const others = Store.clients.filter(x => x.id !== c.id).sort((a, b) => a.name.localeCompare(b.name));
+  if (!others.length) { toast('Add another client first'); return; }
+  openSheet({
+    title: 'Give to other clients',
+    html: `<form>
+      <p class="muted" style="margin:0 0 12px">Copy <b>${esc(p.name)}</b> to other clients, for example everyone in a semi-private group. Each gets their own copy to record and progress.</p>
+      <div class="assign-list" style="margin-bottom:16px">${others.map(o => `<label><input type="checkbox" name="assign" value="${o.id}"><span>${esc(o.name)}</span></label>`).join('')}</div>
+      <div class="sheet-actions"><button class="btn btn-primary" type="submit">${icon('copy')}Copy workout</button></div>
+    </form>`,
+    onSubmit: (d, form) => {
+      const ids = new FormData(form).getAll('assign');
+      if (!ids.length) { toast('Choose at least one client', true); return false; }
+      if (!save(() => ids.forEach(id => { const o = Store.client(id); const copy = structuredClone(p); copy.id = uid(); copy.exercises.forEach(e => (e.id = uid())); (o.prescribed ||= []).push(copy); }), `Copied to ${ids.length} client${ids.length === 1 ? '' : 's'}`)) return false;
+    },
+  });
+}
+function startPrescribed(c, p) {
+  openSheet({
+    title: p.name,
+    wide: true,
+    html: recorderHTML(c, p),
+    onSubmit: (d, form) => {
+      Voice.stop();
+      const w = readRecorder(form, p);
+      if (!w.exercises.length) { toast('Fill in at least one set', true); return false; }
+      if (!save(() => Store.client(c.id).workouts.push(w))) return false;
+      const newPRs = prData(Store.client(c.id)).events.filter(e => e.workoutId === w.id);
+      if (newPRs.length === 1) celebrate(`🏆 New PR! ${newPRs[0].name} ${fmtLift(newPRs[0])}`);
+      else if (newPRs.length > 1) celebrate(`🏆 ${newPRs.length} new PRs! ${newPRs.map(e => e.name).join(', ')}`);
+      else toast('Workout recorded 💪');
+      ui.openWorkouts.add(w.id);
+      ui.clientTab = 'workouts';
+      refresh();
+    },
+  });
+}
+
 function saveAsTemplate(w, quiet = false) {
   const existing = Store.templates.find(t => exKey(t.name) === exKey(w.name));
   const exercises = w.exercises.map(({ name, sets, reps, weight }) => ({ name, sets, reps, weight }));
@@ -2156,6 +2307,32 @@ const actions = {
     });
   },
   'open-exercise': el => exerciseSheet(el.dataset.name),
+  'new-pw': el => prescribedForm(Store.client(el.dataset.id || route().id)),
+  'edit-pw': el => { const c = currentClient(); prescribedForm(c, c.prescribed.find(p => p.id === el.dataset.id)); },
+  'start-pw': el => { const c = currentClient(); startPrescribed(c, c.prescribed.find(p => p.id === el.dataset.id)); },
+  'copy-pw': el => { const c = currentClient(); copyPrescribedSheet(c, c.prescribed.find(p => p.id === el.dataset.id)); },
+  'delete-pw': el => {
+    const c = currentClient(), p = c.prescribed.find(x => x.id === el.dataset.id);
+    confirmSheet('Delete this workout?', `${esc(p.name)} will be removed from ${esc(c.name.split(' ')[0])}'s plan. Workouts already recorded are kept.`, 'Delete', () => {
+      save(() => { Store.client(c.id).prescribed = c.prescribed.filter(x => x.id !== p.id); }, 'Workout deleted');
+      refresh();
+    });
+  },
+  'pex-add': () => { $('#pexList').insertAdjacentHTML('beforeend', pexCard()); hydrateIcons($('#pexList')); relabelPex(); $$('#pexList .pex-name').pop().focus(); },
+  'pex-del': el => { const cards = $$('#pexList .pex'); if (cards.length > 1) el.closest('.pex').remove(); else cards[0].querySelectorAll('input').forEach(i => (i.type === 'checkbox' ? (i.checked = false) : (i.value = ''))); relabelPex(); },
+  'pex-up': el => { const card = el.closest('.pex'); if (card.previousElementSibling) card.previousElementSibling.before(card); relabelPex(); },
+  'pex-down': el => { const card = el.closest('.pex'); if (card.nextElementSibling) card.nextElementSibling.after(card); relabelPex(); },
+  'pw-template': el => {
+    const tp = Store.templates.find(t => t.id === el.dataset.id);
+    const list = $('#pexList');
+    if ($$('.pex-name', list).every(i => !i.value.trim())) list.innerHTML = '';
+    list.insertAdjacentHTML('beforeend', tp.exercises.map(e => pexCard({ name: e.name, sets: e.sets, reps: e.reps, weight: e.weight || '' })).join(''));
+    hydrateIcons(list);
+    relabelPex();
+    const nameInput = $('#sheetBody [name=name]');
+    if (!nameInput.value.trim()) nameInput.value = tp.name;
+    toast(`Loaded ${tp.name}`);
+  },
   'client-app': el => clientAppSheet(Store.client(el.dataset.id)),
   'send-invite': async el => {
     const msg = $('#inviteMsg').value.trim(), enc = encodeURIComponent(msg), via = el.dataset.via;
@@ -2258,3 +2435,11 @@ document.addEventListener('click', e => {
 hydrateIcons(document);
 Auth.boot();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSessionAlerts(); });
+
+// Workout editor: show the right boxes for what's recorded, and keep group letters up to date
+document.addEventListener('change', e => {
+  const card = e.target.closest('.pex');
+  if (!card) return;
+  if (e.target.dataset.f === 'track') card.dataset.track = e.target.value;
+  if (e.target.dataset.f === 'joined') relabelPex();
+});

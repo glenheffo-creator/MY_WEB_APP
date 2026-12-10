@@ -185,11 +185,12 @@ function pageToday() {
   const prs = prData(c).events.filter(e => e.date >= addDays(t, -30)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
   const goals = (c.goals || []).filter(g => !g.achievedAt);
   const habits = c.habits || [];
+  const todays = workoutsForDay(c, t);
   return `
   <section class="hero">
     <div class="eyebrow">${fmtLong(t)}</div>
     <h1>${greet},<br><span class="accent">${esc(first())}</span></h1>
-    <p>${rest ? 'Rest day today. Recover well: walk, stretch, sleep.' : `Today's training: <b>${esc(plan.focus)}</b>.`}</p>
+    <p>${todays.length ? `Today's workout: <b>${todays.map(p => esc(p.name)).join(' + ')}</b>. Beat last time!` : rest ? 'Rest day today. Recover well: walk, stretch, sleep.' : `Today's training: <b>${esc(plan.focus)}</b>.`}</p>
     ${next ? `<div class="next"><span class="dot"></span>Next session: ${relDay(next.date) === 'Today' ? 'today' : esc(fmtDay(next.date))} at ${esc(next.time)}</div>` : ''}
   </section>
 
@@ -201,6 +202,10 @@ function pageToday() {
   </div>
   ${Portal.unread() ? `<a class="card due-card msg-card" href="#/chat">${icon('chat')}<span><b>${Portal.unread()} new message${Portal.unread() === 1 ? '' : 's'} from ${esc(coachName())}</b>Tap to read and reply</span></a>` : ''}
   ${checkinStatus(c).due ? `<div class="card due-card" data-act="log-checkin">${icon('smile')}<span><b>Weekly check-in due</b>${checkinStatus(c).last ? `Last one ${checkinStatus(c).days} days ago. ` : ''}Tell ${esc(coachName())} how your week went.</span></div>` : ''}
+
+  ${todays.length ? `
+  <div class="section-title">Today's workout${todays.length > 1 ? 's' : ''}</div>
+  <div class="list">${todays.map(p => pwCardHTML(c, p, true)).join('')}</div>` : ''}
 
   ${!rest ? `
   <div class="section-title">Today's training</div>
@@ -260,7 +265,10 @@ function pagePlan() {
   const pct = (v, t) => (t ? Math.min(100, (v / t) * 100) : 0) + '%';
   return `
   <div class="page-head"><div><div class="eyebrow">From ${esc(coachName())}</div><h1 class="page-title">Your plan</h1></div></div>
-  <div class="section-title" style="margin-top:0">Training week</div>
+  ${activePrescribed(c).length ? `
+  <div class="section-title" style="margin-top:0">Your workouts</div>
+  <div class="list">${activePrescribed(c).map(p => pwCardHTML(c, p, false)).join('')}</div>` : ''}
+  <div class="section-title" ${activePrescribed(c).length ? '' : 'style="margin-top:0"'}>Training week</div>
   <div class="week stagger">
     ${DAYS.map((d, i) => {
       const p = c.gymPlan[d] || { focus: 'Rest', notes: '' };
@@ -310,7 +318,7 @@ function pageProgress() {
   ${board.length ? `
   <div class="section-title">${icon('trophy', 'title-icon')}Personal bests <span class="muted small">${board.length}</span></div>
   <div class="pr-grid">${shown.map(([k, r]) => { const f = firstLift.get(k), gain = f && f !== r ? prGain(r, f) : ''; return `
-    <div class="card pr-card"><div class="pr-name">${esc(r.name)}</div><div class="pr-value">${fmtLift(r)}</div>
+    <div class="card pr-card tappable" data-act="ex-history" data-name="${esc(r.name)}"><div class="pr-name">${esc(r.name)}</div><div class="pr-value">${fmtLift(r)}</div>
       <div class="pr-meta">${relDay(r.date)}${gain ? ` · <span class="pos">${gain}</span> since first` : ''}</div></div>`; }).join('')}</div>
   ${board.length > 6 ? `<button class="btn btn-ghost btn-block btn-sm" data-act="toggle-prs" style="margin-top:6px">${cui.allPRs ? 'Show fewer' : `Show all ${board.length}`}</button>` : ''}` : ''}
   <div class="section-title">Workouts</div>
@@ -328,7 +336,7 @@ function pageProgress() {
         </div>
         <div class="workout-body"><div>
           <table class="ex-table"><thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>Weight</th></tr></thead>
-          <tbody>${w.exercises.map((e, j) => `<tr><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge">${icon('trophy')}PR</span>` : ''}</td><td>${e.sets}</td><td>${e.reps}</td><td>${+e.weight ? `${e.weight} ${unit()}` : 'BW'}</td></tr>`).join('')}</tbody></table>
+          <tbody>${w.exercises.map((e, j) => `<tr data-act="ex-history" data-name="${esc(e.name)}" class="tappable"><td>${esc(e.name)}${prs.has(`${w.id}:${j}`) ? ` <span class="pr-badge">${icon('trophy')}PR</span>` : ''}${exDetailHTML(e)}</td><td>${e.sets}</td><td>${repsCell(e)}</td><td>${weightCell(e)}</td></tr>`).join('')}</tbody></table>
           ${w.notes || w.voiceNote || w.source === 'client' ? `<div class="workout-foot"><span class="muted small">${w.notes ? esc(w.notes) : ''}${w.voiceNote ? `<span class="voice-note">${icon('mic')}“${esc(w.voiceNote)}”</span>` : ''}</span>
             ${w.source === 'client' ? `<span style="display:flex"><button class="icon-btn plain" style="color:var(--muted)" data-act="repeat-workout" data-id="${esc(w.id)}" aria-label="Log again" title="Log again">${icon('refresh')}</button>
             <button class="icon-btn plain" data-act="remove" data-type="workout" data-id="${esc(w.id)}" aria-label="Delete workout">${icon('trash')}</button></span>`
@@ -373,8 +381,41 @@ function pageSessions() {
 }
 
 function pageAccount() {
+  const c = Portal.client, t = today();
+  const ws = c.workouts || [];
+  const month = ws.filter(w => w.date.slice(0, 7) === t.slice(0, 7)).length;
+  // Weeks in a row with at least one workout (this week counts if it has one)
+  const weeks = new Set(ws.map(w => weekStart(w.date)));
+  let streak = 0, wk = weekStart(t);
+  if (!weeks.has(wk)) wk = addDays(wk, -7);
+  while (weeks.has(wk)) { streak++; wk = addDays(wk, -7); }
+  const prog = sortedProgress(c).filter(p => p.weight != null);
+  const w0 = prog[0]?.weight, w1 = prog[prog.length - 1]?.weight;
+  const { best, events } = prData(c);
+  const since = c.startDate || [...ws].sort((a, b) => a.date.localeCompare(b.date))[0]?.date;
+  const stat = (v, l) => `<div class="card stat"><div class="value">${v}</div><div class="label">${l}</div></div>`;
   return `
-  <div class="page-head"><div><div class="eyebrow">Signed in as</div><h1 class="page-title" style="font-size:24px;overflow-wrap:anywhere">${esc(Portal.user?.email || '')}</h1></div></div>
+  <div class="profile-card card">
+    ${avatar({ name: c.name, hue: c.hue ?? 200 }, 'lg')}
+    <div class="grow"><h1 class="page-title" style="margin:0">${esc(c.name)}</h1>
+      ${c.goal ? `<div class="muted">${icon('target', 'inline-icon')}${esc(c.goal)}</div>` : ''}
+      <div class="muted small">${since ? `Training since ${fmtShort(since)} · ` : ''}Coach: ${esc(coachName())}</div></div>
+  </div>
+  <div class="grid grid-4" style="margin-top:14px">
+    ${stat(ws.length, 'Workouts')}
+    ${stat(month, 'This month')}
+    ${stat(streak, `Week${streak === 1 ? '' : 's'} in a row`)}
+    ${stat(events.length, 'PRs set')}
+  </div>
+  ${w1 != null ? `<div class="card macro" style="margin-top:12px"><div class="label">${icon('trend')}Body weight</div>
+    <div class="top"><b>${w1} ${unit()}</b><span>${w0 != null && w0 !== w1 ? `${w1 - w0 > 0 ? '+' : ''}${(w1 - w0).toFixed(1)} ${unit()} since you started` : ''}</span></div></div>` : ''}
+  ${best.size ? `
+  <div class="section-title">Your best lifts</div>
+  <div class="list">${[...best.values()].sort((a, b) => b.weight - a.weight).slice(0, 5).map(r => `
+    <div class="row tappable" data-act="ex-history" data-name="${esc(r.name)}"><div class="row-icon paid">${icon('trophy')}</div>
+      <div class="grow"><div class="title">${esc(r.name)}</div><div class="sub">${fmtLift(r)} · ${relDay(r.date)}</div></div>${icon('chevron')}</div>`).join('')}</div>` : ''}
+  <div class="section-title">Account</div>
+  <p class="muted small" style="margin:-4px 2px 12px;overflow-wrap:anywhere">Signed in as ${esc(Portal.user?.email || '')}</p>
   <div class="settings-group">
     <form class="card" data-form="password">
       <div class="field"><label for="newPassword">Change password (at least 8 characters)</label>
@@ -409,6 +450,85 @@ function exportIcs() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast('Open the file to add your sessions to your calendar');
+}
+
+// ---------------------------------------------------------------------------
+// Prescribed workouts from the coach
+// ---------------------------------------------------------------------------
+function pwCardHTML(c, p, compact) {
+  const done = c.workouts.find(w => w.prescribedId === p.id && w.date === today());
+  return `<div class="card pw-card">
+    <div class="pw-head">
+      <div class="grow"><div class="title">${esc(p.name)}</div><div class="sub muted small">${esc(scheduleText(p))} · ${p.exercises.length} exercise${p.exercises.length === 1 ? '' : 's'}</div></div>
+      ${done ? `<span class="chip accent">${icon('check')}Done today</span>` : ''}
+    </div>
+    ${p.notes ? `<div class="rec-coach">${icon('edit')}${esc(p.notes)}</div>` : ''}
+    <div class="pw-preview">${pwPreviewHTML(p)}</div>
+    <div class="pw-buttons">
+      <button class="btn ${done ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="start-pw" data-id="${esc(p.id)}">${icon('dumbbell')}${done ? 'Record again' : 'Start workout'}</button>
+      ${compact ? '' : `<button class="btn btn-ghost btn-sm" data-act="pw-last" data-id="${esc(p.id)}">${icon('trend')}Last time</button>`}
+    </div>
+  </div>`;
+}
+
+function startPrescribed(p) {
+  const c = Portal.client;
+  openSheet({
+    title: p.name,
+    wide: true,
+    html: recorderHTML(c, p),
+    onSubmit: async (d, form) => {
+      Voice.stop();
+      const w = readRecorder(form, p);
+      if (!w.exercises.length) { toast('Fill in at least one set', true); return false; }
+      if (!w.prescribedId) delete w.prescribedId;
+      await logEntry('workout', w);
+      const prs = prData(Portal.client).events.filter(e => e.workoutId === w.id);
+      toast(prs.length === 1 ? `🏆 New PR! ${prs[0].name} ${fmtLift(prs[0])}` : prs.length > 1 ? `🏆 ${prs.length} new PRs! ${prs.map(e => e.name).join(', ')}` : 'Workout recorded 💪 Your coach will see it.');
+      cui.openWorkouts.add(w.id);
+      render({ scroll: false });
+    },
+  });
+}
+
+/** What you did last time on each exercise of a workout, with today's target. */
+function lastTimeSheet(p) {
+  const c = Portal.client;
+  openSheet({
+    title: `${p.name}: last time`,
+    html: `<div class="list">${exerciseGroups(p.exercises).flatMap(g => g.items).map(x => {
+      const last = lastPerformance(c, x.e.name), tip = progressionTip(c, x.e);
+      return `<div class="row tappable" data-act="ex-history" data-name="${esc(x.e.name)}"><span class="rec-label">${x.label}</span>
+        <div class="grow"><div class="title">${esc(x.e.name)}</div>
+          <div class="sub">${last ? `${esc(relDay(last.date))}: <b>${esc(setsText(last.e) || '—')}</b>` : 'Not done yet'}</div>
+          ${tip ? `<span class="chip accent" style="margin-top:6px">${icon('trend')}${esc(tip)}</span>` : ''}</div></div>`;
+    }).join('')}</div>`,
+  });
+}
+
+/** One exercise over time: chart + every session. */
+function exerciseHistorySheet(name) {
+  const c = Portal.client, hist = exerciseHistory(c, name);
+  if (!hist.length) return;
+  const timed = isTimed(hist[0].e), dt = trackOf(hist[0].e) === 'dt';
+  const byDate = new Map();
+  [...hist].reverse().forEach(h => {
+    const v = timed ? +h.e.time || null : +h.e.weight || +h.e.reps || null;
+    if (v == null) return;
+    const prev = byDate.get(h.date);
+    byDate.set(h.date, prev == null ? v : dt ? Math.min(prev, v) : Math.max(prev, v));
+  });
+  const pts = [...byDate].map(([date, value]) => ({ date, value }));
+  const yUnit = timed ? 's' : hist.some(h => +h.e.weight) ? unit() : 'reps';
+  openSheet({
+    title: hist[0].e.name,
+    html: `<p class="muted small" style="margin:0 0 8px">${timed ? (dt ? 'Best (fastest) time each session' : 'Best time each session') : yUnit === 'reps' ? 'Most reps each session' : 'Heaviest set each session'}</p>
+      <div class="chart-wrap" id="exChart" style="height:200px"></div>
+      <div class="section-title">Sessions <span class="muted small">${hist.length}</span></div>
+      <div class="list">${hist.slice(0, 20).map(h => `<div class="row"><div class="grow"><div class="title">${esc(fmtLong(h.date))}</div>
+        <div class="sub">${esc(setsText(h.e) || `${h.e.sets} × ${repsCell(h.e)} · ${weightCell(h.e)}`)}${h.e.notes ? ` · “${esc(h.e.notes)}”` : ''}</div></div></div>`).join('')}</div>`,
+  });
+  requestAnimationFrame(() => renderLineChart($('#exChart'), pts, { unit: yUnit, emptyText: 'The chart appears after two sessions.' }));
 }
 
 // ---------------------------------------------------------------------------
@@ -725,6 +845,9 @@ document.addEventListener('click', async e => {
   }
   if (a === 'ics') exportIcs();
   if (a === 'close-sheet') closeSheet();
+  if (a === 'start-pw') { const p = activePrescribed(Portal.client).find(x => x.id === el.dataset.id); if (p) startPrescribed(p); }
+  if (a === 'pw-last') { const p = activePrescribed(Portal.client).find(x => x.id === el.dataset.id); if (p) lastTimeSheet(p); }
+  if (a === 'ex-history') exerciseHistorySheet(el.dataset.name);
   if (a === 'log-workout') workoutForm({ name: el.dataset.name });
   if (a === 'repeat-workout') { const w = Portal.client.workouts.find(x => x.id === el.dataset.id); if (w) workoutForm({ name: w.name, exercises: w.exercises }); }
   if (a === 'log-checkin') checkinForm();

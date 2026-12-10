@@ -262,6 +262,23 @@ function seedData() {
     return { id: uid(), date: addDays(t, -lastBack - (weeks - 1 - i) * 7), energy: r(1), sleep: r(2), mood: r(3), stress: 6 - r(4), nutrition: r(5),
       wins: WINS[(i + k) % WINS.length], struggles: STRUGGLES[(i * 2 + k) % STRUGGLES.length], coachNotes: '' };
   });
+  // Prescribed workouts (supersets, tempo, timed work)
+  const px = (name, extra = {}) => ({ id: uid(), name, ...extra });
+  const lowerA = () => ({ id: uid(), name: 'Lower body A', days: ['mon', 'thu'], date: '', notes: 'Warm up 10 min on the bike. Rest strictly.', exercises: [
+    px('Back squat', { sets: 4, reps: '6-8', weight: '', tempo: '3-1-1-0', rest: '120s', notes: 'Brace hard, knees out' }),
+    px('Romanian deadlift', { sets: 3, reps: '8-10', tempo: '3-0-1-1', rest: '60s', joined: false }),
+    px('Walking lunges', { sets: 3, reps: '12', joined: true }),
+    px('Plank', { sets: 3, track: 't', time: '0:45', joined: true }),
+    px('Row (erg)', { sets: 1, track: 'dt', distance: 500, notes: 'All out' }),
+  ] });
+  const upperA = () => ({ id: uid(), name: 'Upper body A', days: ['tue', 'fri'], date: '', notes: '', exercises: [
+    px('Bench press', { sets: 4, reps: '8', tempo: '2-1-1-0', rest: '90s' }),
+    px('Bent-over row', { sets: 4, reps: '10', joined: true }),
+    px('Overhead press', { sets: 3, reps: '8-10' }),
+    px('Lat pulldown', { sets: 3, reps: '12', joined: true }),
+    px('Push-ups', { sets: 3, reps: 'AMRAP', track: 'r', joined: true }),
+  ] });
+  clients.forEach(c => { c.prescribed = [lowerA(), upperA()]; });
   clients[0].checkins = weekly(0, 6, 2);
   clients[1].checkins = weekly(1, 6, 5);
   clients[2].checkins = weekly(2, 5, 1);
@@ -337,7 +354,7 @@ const Store = {
       id: uid(), name: '', goal: '', photo: null, hue: Math.floor(Math.random() * 360),
       phone: '', email: '', startDate: today(), notes: '',
       calorieTarget: 2200, proteinTarget: 140,
-      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [], habits: [], goals: [],
+      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [], habits: [], goals: [], prescribed: [],
       gymPlan: Object.fromEntries(DAYS.map(d => [d, { focus: 'Rest', notes: '' }])),
       ...data,
     };

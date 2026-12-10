@@ -46,6 +46,18 @@ To set it up again: Netlify → **Add new site → Import an existing project �
 
 Each client can have their own Track3D app at **`/client.html`** on your Netlify address. It shows their plan, training week, meal plan, workouts, personal bests, goals, habits, check-ins, progress charts, upcoming sessions and **sessions left** on their package. It never shows your coach notes, prices, payments, photos or their contact details.
 
+**Prescribed workouts:** on a client's **Gym plan** tab, tap **New workout** to build one exactly as you coach it:
+- Tick **Superset with the one above** to group exercises. Two make a superset, three a tri-set, four or more a giant set (shown as A1/A2, B1/B2/B3…).
+- For each exercise set sets, reps (e.g. `8-10`), weight, **tempo** (e.g. `3-1-1-0`), rest and coaching notes (typed or spoken).
+- Choose what's recorded: **weight × reps**, **reps only**, **time** (holds, carries), **weight × time**, or **distance & time** (rows, runs).
+- Pick the days it's done on (or one date). For semi-private groups, give it to other clients at the same time, or later with the copy button.
+
+The client sees today's workout on their **Today** screen and all their workouts under **Plan**. **Start workout** records it set by set:
+- Last time's numbers show for every exercise, with a target for today (e.g. *Try 62.5 kg*, *Beat 1:52*), and last time's weights are filled in.
+- Tap ✓ to accept a set's target, add or remove sets, add an extra exercise, and add notes by typing or speaking.
+
+You can record the same way in the coach app (**Start** on the workout), for example while running a semi-private session. Every set is saved, so workout history shows the detail (e.g. `100×8 · 100×6`, `1:05`, `500 m in 1:52`). Clients tap any exercise to see its history and a chart. The client's **Me** page shows their profile: goal, workouts, weeks in a row, PRs, body weight change and best lifts.
+
 **Clients can log their own:** workouts (including by voice: *“squats 4 by 8 at 60 kilos”*, or repeat a recent workout), weekly check-ins, measurements, progress photos (sent privately to you; they can't see stored photos) and daily habit ticks. They can delete workouts they logged themselves. When you open the coach app, or come back to it, everything new is added to the client's record, marked **From app**, and a message tells you what came in (for example *“📲 Sarah logged a workout and checked in”*). Until then, the client already sees their own entries in their app.
 
 **Chat:** you and each client who has the app can message each other. Open **Chat** in the menu (or **Message** on a client's profile). Messages arrive live, with unread counts on the menu and the Home screen, and **Seen** shows when your last message has been read. If you've turned on session alerts in Settings, a new message also pops up as a notification while the coach app is open in the background. Messages are only between you and that client. Nobody else can read them, and they can't be edited or deleted.
