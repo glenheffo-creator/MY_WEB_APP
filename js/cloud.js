@@ -90,6 +90,8 @@ const Cloud = {
     try { legacy = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null'); } catch { legacy = null; }
     const fresh = legacy && Array.isArray(legacy.clients) ? legacy : seedData();
     fresh.settings = { trainerName: 'Coach', unit: 'kg', ...(fresh.settings || {}) };
+    const signupName = (user.user_metadata?.trainer_name || '').trim();
+    if (signupName && (!legacy || fresh.settings.trainerName === 'Coach')) fresh.settings.trainerName = signupName;
     onStep?.(legacy ? 'Moving your clients and photos to the cloud…' : 'Setting up your account…');
     for (const c of fresh.clients) {
       c.photo = await this.uploadImage(c.photo, c.id, 'avatar-' + uid());
@@ -298,7 +300,7 @@ const Auth = {
     const el = document.getElementById('auth');
     el.hidden = false;
     const brand = `<div class="auth-brand"><span class="brand-mark"></span><span>Track<b>3D</b></span></div>`;
-    const err = message ? `<div class="auth-error" role="alert">${esc(message)}</div>` : '';
+    const err = message && mode !== 'confirm' ? `<div class="auth-error" role="alert">${esc(message)}</div>` : '';
     const screens = {
       loading: `<div class="auth-card center">${brand}<div class="spinner"></div><p class="muted">${esc(message)}</p></div>`,
       failed: `<div class="auth-card">${brand}<h1>Couldn't load your data</h1>
@@ -313,7 +315,19 @@ const Auth = {
         <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" required></div>
         <div class="field"><label for="authPassword">Password</label><input id="authPassword" name="password" type="password" autocomplete="current-password" required></div>
         <button class="btn btn-primary btn-block" type="submit">Sign in</button>
-        <button class="btn btn-ghost btn-block" type="button" data-auth="forgot">Forgot password?</button></form>`,
+        <button class="btn btn-ghost btn-block" type="button" data-auth="forgot">Forgot password?</button>
+        <p class="auth-switch">New to Track3D? <button type="button" class="link-btn" data-auth="signup">Create a free account</button></p></form>`,
+      signup: `<form class="auth-card" data-auth-form="signup">${brand}
+        <h1>Create your account</h1><p class="muted">Run your PT business in one place: clients, workouts, plans, sessions and payments.</p>
+        <div class="free-badge">${icon('check')}Free during early access. No card needed.</div>${err}
+        <div class="field"><label for="authName">Your name</label><input id="authName" name="name" autocomplete="name" maxlength="60" required></div>
+        <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" required></div>
+        <div class="field"><label for="authPassword">Password (at least 8 characters)</label><input id="authPassword" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+        <button class="btn btn-primary btn-block" type="submit">Create account</button>
+        <p class="auth-switch">Already have an account? <button type="button" class="link-btn" data-auth="signin">Sign in</button></p></form>`,
+      confirm: `<div class="auth-card">${brand}<h1>Check your email</h1>
+        <p class="muted">We've sent a link to <b>${esc(message)}</b>. Tap it to confirm your email and open your account. It can take a minute to arrive, so check your spam folder too.</p>
+        <button class="btn btn-secondary btn-block" data-auth="signin">Back to sign in</button></div>`,
       forgot: `<form class="auth-card" data-auth-form="forgot">${brand}
         <h1>Reset password</h1><p class="muted">We'll email you a link to choose a new password.</p>${err}
         <div class="field"><label for="authEmail">Email</label><input id="authEmail" name="email" type="email" autocomplete="username" required></div>
@@ -328,6 +342,7 @@ const Auth = {
         <button class="btn btn-primary btn-block" type="submit">Save password</button></form>`,
     };
     el.innerHTML = screens[mode];
+    hydrateIcons(el);
     if (matchMedia('(min-width: 700px)').matches) el.querySelector('input')?.focus();
   },
 };
@@ -337,7 +352,7 @@ document.addEventListener('click', e => {
   if (!b) return;
   e.preventDefault();
   const a = b.dataset.auth;
-  if (a === 'forgot' || a === 'signin') Auth.show(a);
+  if (a === 'forgot' || a === 'signin' || a === 'signup') Auth.show(a);
   if (a === 'retry') Cloud.sb.auth.getSession().then(({ data }) => (data.session ? Auth.enter(data.session.user) : Auth.show('signin')));
   if (a === 'signout') Cloud.sb.auth.signOut();
 });
@@ -355,6 +370,22 @@ document.addEventListener('submit', async e => {
       const { data, error } = await Cloud.sb.auth.signInWithPassword({ email: d.email.trim(), password: d.password });
       if (error) return Auth.show('signin', error.message === 'Invalid login credentials' ? 'Wrong email or password.' : error.message);
       return Auth.enter(data.user);
+    }
+    if (mode === 'signup') {
+      const email = d.email.trim();
+      const { data, error } = await Cloud.sb.auth.signUp({
+        email, password: d.password,
+        options: { data: { trainer_name: d.name.trim() }, emailRedirectTo: location.origin + location.pathname },
+      });
+      if (error) {
+        const msg = /not allowed|disabled/i.test(error.message) ? 'New sign-ups are closed at the moment.'
+          : /already registered|already exists/i.test(error.message) ? 'That email already has an account. Sign in instead.' : error.message;
+        return Auth.show('signup', msg);
+      }
+      // An existing email comes back with no identities (Supabase hides whether it exists)
+      if (data.user && Array.isArray(data.user.identities) && !data.user.identities.length) return Auth.show('signup', 'That email already has an account. Sign in instead.');
+      if (data.session) { toast(`Welcome to Track3D, ${d.name.trim().split(' ')[0]}!`); return Auth.enter(data.user); }
+      return Auth.show('confirm', email);
     }
     if (mode === 'forgot') {
       const { error } = await Cloud.sb.auth.resetPasswordForEmail(d.email.trim(), { redirectTo: location.origin + location.pathname });

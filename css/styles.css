@@ -713,3 +713,11 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .habit-mini { cursor: default; }
 .habit-mini .check { pointer-events: none; }
 .habit-mini .streak { font-size: 14px; padding: 4px 8px; }
+
+/* ---------- Sign up ---------- */
+.auth-switch { margin: 16px 0 0; text-align: center; color: var(--muted); font-size: 14px; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: var(--accent); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.free-badge { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 10px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); font-size: 14px; font-weight: 600; }
+.free-badge svg { width: 16px; height: 16px; color: var(--accent); flex: none; }

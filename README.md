@@ -11,7 +11,7 @@ A mobile-friendly web app for personal trainers to manage clients, workouts, pro
 1. **Create a project.** Sign up at [supabase.com](https://supabase.com) and click **New project** (the free plan is fine). Save the database password somewhere safe.
 2. **Create the database.** In your project, open **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. You should see "Success. No rows returned".
 3. **Create your login.** Go to **Authentication → Users → Add user → Create new user**. Enter your email and a password, and tick **Auto Confirm User**.
-4. **Stop strangers signing up.** Go to **Authentication → Sign In / Providers** and turn **off** "Allow new users to sign up". Save.
+4. **Let trainers sign up.** Go to **Authentication → Sign In / Providers** and make sure **"Allow new users to sign up"** is **on**. This powers the *Create a free account* link on the sign-in screen. Each trainer only ever sees their own clients. To close sign-ups later, turn it off: the screen then says sign-ups are closed. With **Confirm email** on, new trainers get an email link before they can sign in. Supabase's built-in email only sends a few emails an hour, so add your own SMTP (Authentication → Emails → SMTP settings) before you advertise sign-ups.
 5. **Allow password-reset links.** Go to **Authentication → URL Configuration** and set **Site URL** to the address you open the app at (for example your Codespaces link, or `http://localhost:3000`).
 6. **Connect the app.** Go to **Project Settings → API** (or the **Connect** button). Copy the **Project URL** and the **anon public** / **publishable** key into [`js/config.js`](js/config.js):
 
