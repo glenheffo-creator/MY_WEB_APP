@@ -36,9 +36,9 @@ Then open **http://localhost:3000** and sign in. In GitHub Codespaces, open the 
 
 **First sign-in:** if the browser you sign in on has data from the earlier browser-only version, it moves into your account automatically, photos included. Otherwise you start with five example clients. To clear those, use **Settings → Delete all data**.
 
-## Hosting (Cloudflare Pages)
+## Hosting (Cloudflare)
 
-The live app is hosted on **Cloudflare Pages**, connected to this GitHub repo. Every push to `main` goes live automatically within a minute or two. The free plan has plenty of room for this app.
+The live app is at **https://my-web-app.glenheffo.workers.dev** (coach app) and **https://my-web-app.glenheffo.workers.dev/client.html** (client app). It's hosted on **Cloudflare** (as a Worker), connected to this GitHub repo. Every push to `main` goes live automatically within a minute or two. The free plan has plenty of room for this app.
 
 **Set up (one time, about 15 minutes):**
 1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com) (free).
