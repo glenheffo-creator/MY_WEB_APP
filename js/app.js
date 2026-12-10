@@ -110,6 +110,75 @@ function checkinStatus(c) {
 }
 const scoreClass = v => (v == null ? '' : v >= 4 ? 'good' : v >= 3 ? 'ok' : 'low');
 
+// ---------- Reminders ----------
+const DEFAULT_REMINDER = 'Hi {name}, just a reminder of your {type} session {when} at {time}. See you then! {trainer}';
+const NOTIFY_KEY = 'track3d-notify';            // per device: notifications on/off
+const NOTIFIED_KEY = 'track3d-notified';        // per device: sessions already notified
+const reminderLead = () => +Store.settings.reminderLead || 30;
+const reminderTemplate = () => Store.settings.reminderMessage || DEFAULT_REMINDER;
+const sessionStart = s => new Date(`${s.date}T${s.time || '00:00'}:00`);
+function whenText(iso) {
+  const r = relDay(iso);
+  return r === 'Today' ? 'today' : r === 'Tomorrow' ? 'tomorrow' : `on ${toDate(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}`;
+}
+function reminderText(s) {
+  const c = Store.client(s.clientId);
+  return reminderTemplate()
+    .replaceAll('{name}', c.name.split(' ')[0])
+    .replaceAll('{type}', (s.type || 'PT').replace(/ session$/i, ''))
+    .replaceAll('{when}', whenText(s.date))
+    .replaceAll('{time}', s.time)
+    .replaceAll('{trainer}', Store.settings.trainerName && Store.settings.trainerName !== 'Coach' ? `– ${Store.settings.trainerName}` : '')
+    .replace(/\s+$/, '');
+}
+const isUpcoming = s => !s.done && sessionStart(s) > new Date();
+const notifyOn = () => localStorage.getItem(NOTIFY_KEY) === '1';
+const systemAlerts = () => 'Notification' in window && Notification.permission === 'granted';
+
+/** While the app is open: alert before each session starts (once per session on this device). */
+function checkSessionAlerts() {
+  if (!Store.state || !notifyOn()) return;
+  let done;
+  try { done = new Set(JSON.parse(localStorage.getItem(NOTIFIED_KEY) || '[]')); } catch { done = new Set(); }
+  const now = Date.now(), lead = reminderLead() * 60000;
+  Store.sessions.forEach(s => {
+    const c = Store.client(s.clientId), start = sessionStart(s).getTime();
+    if (!c || s.done || done.has(s.id) || start < now || start - now > lead) return;
+    done.add(s.id);
+    const mins = Math.max(1, Math.round((start - now) / 60000));
+    const body = `${c.name} · ${s.type || 'Session'} at ${s.time} (in ${mins} min)`;
+    if (systemAlerts()) { try { new Notification('Session starting soon', { body, icon: 'icon.svg', tag: s.id }); } catch { /* some mobile browsers only allow service-worker notifications */ } }
+    toast(`⏰ ${body}`);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 8000);
+  });
+  localStorage.setItem(NOTIFIED_KEY, JSON.stringify([...done].slice(-200)));
+}
+setInterval(checkSessionAlerts, 30000);
+
+function icsText(sessions) {
+  const pad = n => String(n).padStart(2, '0');
+  const stamp = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+  const escIcs = t => String(t).replace(/([,;\\])/g, '\\$1').replace(/\n/g, '\\n');
+  const now = new Date();
+  const utc = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}00Z`;
+  const events = sessions.map(s => {
+    const c = Store.client(s.clientId);
+    return ['BEGIN:VEVENT', `UID:${s.id}@track3d`, `DTSTAMP:${utc}`, `DTSTART:${stamp(sessionStart(s))}`, `DURATION:PT${s.duration || 60}M`,
+      `SUMMARY:${escIcs(`PT: ${c.name}${s.type ? ` (${s.type})` : ''}`)}`,
+      `DESCRIPTION:${escIcs(`Booked in Track3D${c.phone ? `. Client phone: ${c.phone}` : ''}`)}`,
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:-PT${reminderLead()}M`, `DESCRIPTION:${escIcs(`${c.name} at ${s.time}`)}`, 'END:VALARM', 'END:VEVENT'].join('\r\n');
+  });
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Track3D//Sessions//EN', 'CALSCALE:GREGORIAN', ...events, 'END:VCALENDAR'].join('\r\n') + '\r\n';
+}
+function downloadFile(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // ---------- Packages & payments ----------
 const currency = () => Store.settings.currency || '£';
 function money(n) {
@@ -240,6 +309,7 @@ function pageHome() {
     ${stat('bolt', vol, `Volume lifted (${unit()})`, 3)}
   </div>
 
+  ${homeReminders()}
   ${homePRs()}
 
   <div class="grid grid-md-2" style="gap:0 24px">
@@ -264,6 +334,15 @@ function pageHome() {
   </div>`;
 }
 
+function homeReminders() {
+  const list = sessionsOn(addDays(today(), 1)).filter(s => !s.done);
+  if (!list.length) return '';
+  const left = list.filter(s => !s.reminded).length;
+  return `
+  <div class="section-title">${icon('bell', 'title-icon')}Tomorrow's reminders <span class="muted small">${left ? `${left} to send` : 'All sent ✓'}</span></div>
+  <div class="list stagger">${list.map((s, i) => sessionRow(s, i)).join('')}</div>`;
+}
+
 function homePRs() {
   const start = weekStart();
   const prs = Store.clients.flatMap(c => prData(c).events.filter(e => e.date >= start).map(e => ({ ...e, client: c })))
@@ -285,10 +364,11 @@ function homePRs() {
 function sessionRow(s, i = 0, withDelete = false) {
   const c = Store.client(s.clientId);
   return `
-  <div class="row ${s.done ? 'done' : ''}" data-action="open-client" data-id="${c.id}" style="--i:${i}">
+  <div class="row session-row ${s.done ? 'done' : ''}" data-action="open-client" data-id="${c.id}" style="--i:${i}">
     <div class="time-pill">${esc(s.time)}</div>
     ${avatar(c, 'sm')}
-    <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${esc(s.type || 'Session')} · ${s.duration || 60} min</div></div>
+    <div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${esc(s.type || 'Session')} · ${s.duration || 60} min${s.reminded ? ' · <span class="accent">Reminded ✓</span>' : ''}</div></div>
+    ${isUpcoming(s) ? `<button class="icon-btn plain bell ${s.reminded ? 'sent' : ''}" data-action="remind" data-id="${s.id}" aria-label="Send reminder to ${esc(c.name)}" title="Send reminder">${icon('bell')}</button>` : ''}
     ${withDelete ? `<button class="icon-btn plain" data-action="delete-session" data-id="${s.id}" aria-label="Delete session">${icon('trash')}</button>` : ''}
     <button class="check ${s.done ? 'on' : ''}" data-action="toggle-session" data-id="${s.id}" aria-label="Mark done">${icon('check')}</button>
   </div>`;
@@ -711,7 +791,8 @@ function pageSchedule() {
         <span>${d === t ? 'Today' : dt.toLocaleDateString(undefined, { weekday: 'short' })}</span><b>${dt.getDate()}</b><i></i></button>`;
     }).join('')}
   </div>
-  <div class="section-title" style="margin-top:6px">${fmtLong(sel)}</div>
+  <div class="section-title" style="margin-top:6px">${fmtLong(sel)}
+    <button class="link" data-action="export-ics">${icon('calendar', 'link-icon')}Add to calendar</button></div>
   <div class="list stagger">
     ${list.length ? list.map((s, i) => sessionRow(s, i, true)).join('') : empty('calendar', 'No sessions', `<div style="margin-top:12px"><button class="btn btn-secondary btn-sm" data-action="add-session" data-day="${sel}">${icon('plus')}Book a session</button></div>`)}
   </div>`;
@@ -814,6 +895,22 @@ function pageSettings() {
     <div class="card setting">
       <div class="grow"><div class="title">Currency</div><div class="sub">Used for packages and payments</div></div>
       <div class="seg">${['£', '$', '€'].map(u => `<button class="${currency() === u ? 'active' : ''}" data-action="set-currency" data-val="${u}">${u}</button>`).join('')}</div>
+    </div>
+  </div>
+  <div class="section-title">Reminders</div>
+  <div class="settings-group">
+    <div class="card setting">
+      <div class="grow"><div class="title">Session alerts on this device</div><div class="sub">Before each session, while Track3D is open${notifyOn() && !systemAlerts() ? ' (inside the app only: this browser blocks notifications)' : ''}. When it's closed, use “Add to calendar” on the Schedule page.</div></div>
+      <div class="seg">${['Off', 'On'].map(v => `<button class="${(notifyOn() ? 'On' : 'Off') === v ? 'active' : ''}" data-action="set-notify" data-val="${v}">${v}</button>`).join('')}</div>
+    </div>
+    <div class="card setting">
+      <div class="grow"><div class="title">Remind me</div><div class="sub">Before each session (alerts and calendar)</div></div>
+      <div class="seg">${[15, 30, 60].map(m => `<button class="${reminderLead() === m ? 'active' : ''}" data-action="set-lead" data-val="${m}">${m < 60 ? m + 'm' : '1h'}</button>`).join('')}</div>
+    </div>
+    <div class="card">
+      <div class="field" style="margin:0"><label for="reminderMessage">Client reminder message</label>
+        <textarea id="reminderMessage" placeholder="${esc(DEFAULT_REMINDER)}">${esc(Store.settings.reminderMessage || DEFAULT_REMINDER)}</textarea>
+        <span class="muted small">Use {name}, {type}, {when}, {time} and {trainer}. They are filled in for each session.</span></div>
     </div>
   </div>
   <div class="section-title">Programming</div>
@@ -978,6 +1075,10 @@ document.addEventListener('input', e => {
     ui.libSearch = e.target.value;
     $('#libList').innerHTML = exerciseListHTML();
     hydrateIcons($('#libList'));
+  }
+  if (e.target.id === 'reminderMessage') {
+    Store.settings.reminderMessage = e.target.value.trim() && e.target.value !== DEFAULT_REMINDER ? e.target.value : '';
+    Store.save();
   }
   if (e.target.id === 'trainerName') {
     Store.settings.trainerName = e.target.value; Store.save();
@@ -1430,6 +1531,26 @@ function sessionForm(date, clientId) {
   });
 }
 
+function remindSheet(s) {
+  const c = Store.client(s.clientId);
+  const phone = (c.phone || '').replace(/[^\d+]/g, '');
+  openSheet({
+    title: `Remind ${c.name.split(' ')[0]}`,
+    html: `<form>
+      <p class="muted" style="margin:0 0 14px">${esc(s.type || 'Session')} · ${fmtLong(s.date)} at ${esc(s.time)}${s.reminded ? ` · <span class="accent">reminded ${relDay(s.reminded).toLowerCase()}</span>` : ''}</p>
+      <div class="field"><label>Message</label><textarea name="msg" id="remindMsg" style="min-height:110px">${esc(reminderText(s))}</textarea></div>
+      <div class="remind-actions">
+        <button type="button" class="btn btn-primary" data-action="send-reminder" data-via="sms" data-id="${s.id}" ${phone ? '' : 'disabled title="Add a phone number to this client"'}>${icon('send')}Text</button>
+        <button type="button" class="btn btn-secondary" data-action="send-reminder" data-via="whatsapp" data-id="${s.id}">${icon('send')}WhatsApp</button>
+        <button type="button" class="btn btn-secondary" data-action="send-reminder" data-via="email" data-id="${s.id}" ${c.email ? '' : 'disabled title="Add an email to this client"'}>${icon('send')}Email</button>
+        <button type="button" class="btn btn-secondary" data-action="send-reminder" data-via="copy" data-id="${s.id}">${icon('copy')}Copy</button>
+      </div>
+      ${!phone || !c.email ? `<p class="muted small" style="margin:12px 0 0">${!phone && !c.email ? 'No phone or email saved' : !phone ? 'No phone number saved' : 'No email saved'} for ${esc(c.name)}. Add ${!phone && !c.email ? 'them' : 'it'} in their profile.</p>` : ''}
+      <button type="button" class="btn btn-ghost btn-block btn-sm" data-action="ics-one" data-id="${s.id}" style="margin-top:10px">${icon('calendar')}Add this session to my calendar</button>
+    </form>`,
+  });
+}
+
 function quickAdd() {
   const clientId = route().page === 'client' ? route().id : null;
   const opt = (action, ic, title, sub) => `<button class="row" style="width:100%;text-align:left" data-action="${action}" ${clientId ? `data-id="${clientId}"` : ''}>
@@ -1619,6 +1740,43 @@ const actions = {
     });
   },
   'open-exercise': el => exerciseSheet(el.dataset.name),
+  remind: el => remindSheet(Store.sessions.find(x => x.id === el.dataset.id)),
+  'send-reminder': async el => {
+    const s = Store.sessions.find(x => x.id === el.dataset.id), c = Store.client(s.clientId);
+    const msg = $('#remindMsg').value.trim();
+    const phone = (c.phone || '').replace(/[^\d+]/g, '');
+    const enc = encodeURIComponent(msg);
+    const via = el.dataset.via;
+    if (via === 'copy') {
+      try { await navigator.clipboard.writeText(msg); } catch { toast('Could not copy. Select the text and copy it instead.', true); return; }
+    }
+    if (via === 'sms') location.href = `sms:${phone}${/iPhone|iPad|Mac/.test(navigator.userAgent) ? '&' : '?'}body=${enc}`;
+    if (via === 'whatsapp') window.open(`https://wa.me/?text=${enc}`, '_blank', 'noopener');
+    if (via === 'email') location.href = `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(`Session reminder: ${whenText(s.date)} at ${s.time}`)}&body=${enc}`;
+    save(() => { s.reminded = today(); }, via === 'copy' ? 'Copied. Paste it into any app.' : `Marked ${c.name.split(' ')[0]} as reminded`);
+    closeSheet();
+    refresh();
+  },
+  'export-ics': () => {
+    const list = Store.sessions.filter(s => Store.client(s.clientId) && isUpcoming(s)).sort((a, b) => sessionStart(a) - sessionStart(b));
+    if (!list.length) { toast('No upcoming sessions to add'); return; }
+    downloadFile(`track3d-sessions-${today()}.ics`, icsText(list), 'text/calendar');
+    toast(`${list.length} session${list.length === 1 ? '' : 's'} ready: open the file to add them to your calendar`);
+  },
+  'ics-one': el => {
+    const s = Store.sessions.find(x => x.id === el.dataset.id);
+    downloadFile(`track3d-session-${s.date}.ics`, icsText([s]), 'text/calendar');
+    toast('Open the file to add it to your calendar');
+  },
+  'set-notify': async el => {
+    if (el.dataset.val === 'Off') { localStorage.setItem(NOTIFY_KEY, '0'); refresh(); return; }
+    localStorage.setItem(NOTIFY_KEY, '1');
+    if ('Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch { /* ignore */ } }
+    toast(`You'll be alerted ${reminderLead()} min before sessions while Track3D is open`);
+    refresh();
+    checkSessionAlerts();
+  },
+  'set-lead': el => { Store.settings.reminderLead = +el.dataset.val; Store.save(); refresh(); },
   'add-package': el => packageForm(Store.client(el.dataset.id)),
   'add-payment': el => paymentForm(Store.client(el.dataset.id)),
   'pick-pack': el => {
@@ -1662,3 +1820,4 @@ document.addEventListener('click', e => {
 // ---------------------------------------------------------------------------
 hydrateIcons(document);
 Auth.boot();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkSessionAlerts(); });

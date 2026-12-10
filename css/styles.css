@@ -561,3 +561,19 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .rate span { display: grid; place-items: center; height: 44px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); font-weight: 800; transition: all .2s var(--ease); }
 .rate input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); transform: scale(1.04); }
 .rate input:focus-visible + span { box-shadow: 0 0 0 4px var(--accent-soft); }
+
+/* ---------- Reminders ---------- */
+.bell { width: 38px; height: 38px; flex: none; }
+.bell .i { width: 20px; height: 20px; }
+.icon-btn.plain.bell:hover { color: var(--accent); }
+.icon-btn.plain.bell.sent { color: var(--accent); }
+.remind-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.remind-actions .btn[disabled] { opacity: .4; cursor: not-allowed; }
+.section-title .link { display: inline-flex; align-items: center; gap: 6px; }
+.link-icon { width: 16px; height: 16px; }
+@media (max-width: 520px) {
+  .session-row { gap: 10px; padding-left: 12px; padding-right: 12px; }
+  .session-row .time-pill { min-width: 52px; font-size: 14px; }
+  .session-row .icon-btn.plain { width: 30px; height: 30px; }
+  .session-row .icon-btn.plain .i { width: 19px; height: 19px; }
+}
