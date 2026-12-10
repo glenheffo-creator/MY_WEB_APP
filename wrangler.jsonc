@@ -1,0 +1,15 @@
+// Cloudflare Workers settings for Track3D.
+// Each deploy runs `npm run build` (which copies the app into dist/), then
+// serves dist/ and runs worker/index.mjs for /api/invite-client.
+{
+  "name": "my-web-app",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-11-01",
+  "build": { "command": "npm run build" },
+  "assets": { "directory": "./dist", "binding": "ASSETS" },
+  // Public: the same project URL as in js/config.js. The secret key is NOT here:
+  // add SUPABASE_SERVICE_ROLE_KEY in Cloudflare → your Worker → Settings → Variables and Secrets (type: Secret).
+  "vars": { "SUPABASE_URL": "https://utgbfmttqgplnyhfzktf.supabase.co" },
+  "keep_vars": true,
+  "observability": { "enabled": true }
+}

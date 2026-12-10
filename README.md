@@ -42,15 +42,16 @@ The live app is hosted on **Cloudflare Pages**, connected to this GitHub repo. E
 
 **Set up (one time, about 15 minutes):**
 1. Sign up at [dash.cloudflare.com](https://dash.cloudflare.com) (free).
-2. Go to **Workers & Pages → Create → Pages → Connect to Git**, allow access to GitHub and choose **MY_WEB_APP**.
-3. Build settings: **Framework preset** *None*, **Build command** `npm run build`, **Build output directory** `dist`. Leave **Root directory** empty.
-4. Under **Environment variables (advanced)**, add `SUPABASE_URL` (your project URL, the same as in `js/config.js`) and `SUPABASE_SERVICE_ROLE_KEY` (the Supabase **secret** key, from Project Settings → API Keys). Click **Encrypt** on the secret key. Then click **Save and Deploy**.
-5. Your address will be `https://YOUR-PROJECT.pages.dev` (shown when the deploy finishes).
-6. In Supabase, go to **Authentication → URL Configuration**: set **Site URL** to that address, and add `https://YOUR-PROJECT.pages.dev/**` to **Redirect URLs**. Save.
+2. Go to **Workers & Pages → Create** and import the **MY_WEB_APP** repo from GitHub. Cloudflare sets it up as a **Worker**, and the settings come from [`wrangler.jsonc`](wrangler.jsonc): it runs `npm run build`, serves the app, and runs the invite helper. The Worker's name must match `"name"` in that file (`my-web-app`).
+3. In the Worker, go to **Settings → Variables and Secrets → Add**, choose type **Secret**, and add `SUPABASE_SERVICE_ROLE_KEY` (the Supabase **secret** key, from Project Settings → API Keys). `SUPABASE_URL` is already set in `wrangler.jsonc`.
+4. Your address is shown on the Worker's page (`https://my-web-app.YOUR-NAME.workers.dev`). You can add your own domain under **Settings → Domains & Routes**.
+5. In Supabase, go to **Authentication → URL Configuration**: set **Site URL** to that address, and add the address followed by `/**` to **Redirect URLs**. Save.
 
-If you change the environment variables later, redeploy (**Deployments → ⋯ → Retry deployment**) for them to take effect.
+(It also works as a Cloudflare **Pages** project: build command `npm run build`, output directory `dist`, with both variables added in the project settings.)
 
-The invite helper lives in [`lib/invite-client.mjs`](lib/invite-client.mjs). Cloudflare runs it from [`functions/api/invite-client.js`](functions/api/invite-client.js), and security headers come from [`_headers`](_headers). The Netlify setup ([`netlify.toml`](netlify.toml)) still works if you ever go back.
+Every push to `main` rebuilds automatically. A new secret takes effect straight away.
+
+The invite helper lives in [`lib/invite-client.mjs`](lib/invite-client.mjs). The Worker runs it from [`worker/index.mjs`](worker/index.mjs) (Pages would use [`functions/api/invite-client.js`](functions/api/invite-client.js)), and security headers come from [`_headers`](_headers). The Netlify setup ([`netlify.toml`](netlify.toml)) still works if you ever go back.
 
 ## Client app
 
@@ -78,7 +79,7 @@ You can record the same way in the coach app (**Start** on the workout), for exa
 1. In Supabase, open **SQL Editor** and run the latest [`supabase/schema.sql`](supabase/schema.sql) again. It is safe to re-run.
 2. In Supabase, go to **Project Settings → API Keys** and copy the **secret** key (`service_role`). Keep it secret: it never goes in the app's code.
 3. Add `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to the hosting settings and redeploy (see **Hosting** above).
-4. In Supabase, go to **Authentication → URL Configuration** and add `https://YOUR-PROJECT.pages.dev/**` to **Redirect URLs**.
+4. In Supabase, go to **Authentication → URL Configuration** and add your site address followed by `/**` to **Redirect URLs**.
 5. Optional: in **Authentication → Providers → Email**, set **Email OTP Expiration** to 86400 (24 hours) so links last a day.
 
 Invites only work on the live site, not on `npm start`.
@@ -117,6 +118,8 @@ js/shared.js        Helpers shared by both apps (formatting, PRs, goals, habits�
 js/app.js           Pages, forms, routing and interactions
 js/client.js        Client app pages and sign-in
 lib/invite-client.mjs   Invite-link helper (runs on the host, holds the secret key)
+worker/index.mjs    Cloudflare Worker: serves the app and the invite helper
+wrangler.jsonc      Cloudflare Worker settings
 functions/api/      Cloudflare Pages wrapper for the invite helper
 netlify/functions/  Netlify wrapper for the invite helper (kept as a fallback)
 _headers            Security headers (Cloudflare Pages)
