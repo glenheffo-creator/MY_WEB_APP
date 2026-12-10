@@ -275,7 +275,15 @@ function seedData() {
   clients[1].habits = [habit('Hit protein target', '180 g', 4, 0.85), habit('8 hours sleep', '8 h', 5, 0.5)];
   clients[2].habits = [habit('Stretch 10 minutes', '10 min', 6, 0.65), habit('Drink 2 L water', '2 litres', 7, 0.75)];
   clients[4].habits = [habit('Pelvic floor exercises', '3 × 10', 8, 0.7), habit('Walk 30 minutes', '30 min', 9, 0.6)];
-  clients.forEach(x => { x.packages ||= []; x.payments ||= []; x.checkins ||= []; x.habits ||= []; });
+  // Example goals (progress comes from measurements and logged lifts)
+  const goal = g => ({ id: uid(), title: '', deadline: null, achievedAt: null, ...g });
+  clients[0].goals = [goal({ type: 'weight', start: 74.2, target: 66.2, deadline: addDays(t, 60) }), goal({ type: 'measure', metric: 'waist', start: 84, target: 75 })];
+  clients[1].goals = [goal({ type: 'weight', start: 75.8, target: 82, deadline: addDays(t, 90) }), goal({ type: 'lift', exercise: 'Bench press', start: 70, target: 100 })];
+  clients[2].goals = [goal({ type: 'custom', title: 'Long run distance', unit: 'km', start: 5, target: 21.1, current: 16, deadline: addDays(t, 120) }),
+    goal({ type: 'custom', title: 'Run 10 km without stopping', unit: 'km', start: 0, target: 10, current: 10, achievedAt: addDays(t, -20) })];
+  clients[3].goals = [goal({ type: 'lift', exercise: 'Deadlift', start: 120, target: 180, deadline: addDays(t, 75) }), goal({ type: 'bodyFat', start: 18, target: 15 })];
+  clients[4].goals = [goal({ type: 'measure', metric: 'waist', start: 86, target: 78 })];
+  clients.forEach(x => { x.packages ||= []; x.payments ||= []; x.checkins ||= []; x.habits ||= []; x.goals ||= []; });
 
   const c = clients.map(x => x.id);
   const session = (clientId, dayOffset, time, type, done = false) => ({ id: uid(), clientId, date: addDays(t, dayOffset), time, duration: 60, type, done });
@@ -329,7 +337,7 @@ const Store = {
       id: uid(), name: '', goal: '', photo: null, hue: Math.floor(Math.random() * 360),
       phone: '', email: '', startDate: today(), notes: '',
       calorieTarget: 2200, proteinTarget: 140,
-      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [], habits: [],
+      workouts: [], progress: [], photos: [], mealPlan: [], packages: [], payments: [], checkins: [], habits: [], goals: [],
       gymPlan: Object.fromEntries(DAYS.map(d => [d, { focus: 'Rest', notes: '' }])),
       ...data,
     };

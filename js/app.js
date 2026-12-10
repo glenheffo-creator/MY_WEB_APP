@@ -195,6 +195,47 @@ function habitStats(h) {
   return { cur, best, pct: Math.round((hits / 30) * 100), today: done.has(t) };
 }
 
+// ---------- Goals ----------
+const GOAL_TYPES = [['weight', 'Weight'], ['bodyFat', 'Body fat'], ['measure', 'Size'], ['lift', 'Lift'], ['custom', 'Other']];
+function goalTitle(g) {
+  if (g.title) return g.title;
+  if (g.type === 'weight') return 'Body weight';
+  if (g.type === 'bodyFat') return 'Body fat';
+  if (g.type === 'measure') return (MEASUREMENTS.find(m => m.key === g.metric) || {}).label || 'Measurement';
+  if (g.type === 'lift') return g.exercise || 'Lift';
+  return 'Goal';
+}
+function goalUnit(g) {
+  if (g.type === 'weight' || g.type === 'lift') return unit();
+  if (g.type === 'bodyFat') return '%';
+  if (g.type === 'measure') return 'cm';
+  return g.unit || '';
+}
+/** Latest value for a goal: measurements, best lift, or the number entered by hand. */
+function goalCurrent(c, g) {
+  if (g.type === 'lift') { const r = prData(c).best.get(exKey(g.exercise)); return r ? r.weight : null; }
+  if (g.type === 'custom') return g.current ?? null;
+  const key = g.type === 'measure' ? g.metric : g.type;
+  const p = sortedProgress(c).filter(x => x[key] != null && x[key] !== '').pop();
+  return p ? +p[key] : null;
+}
+function goalProgress(c, g) {
+  const cur = goalCurrent(c, g), span = g.target - g.start;
+  const pct = cur == null ? 0 : span === 0 ? 100 : Math.max(0, Math.min(100, ((cur - g.start) / span) * 100));
+  const reached = cur != null && (span >= 0 ? cur >= g.target : cur <= g.target);
+  return { cur, pct: reached ? 100 : pct, reached, left: cur == null ? null : Math.abs(g.target - cur) };
+}
+const fmtVal = v => (v == null ? '–' : `${+(+v).toFixed(1)}`);
+/** Marks newly reached goals as achieved and returns celebration messages. */
+function checkGoals() {
+  const msgs = [];
+  Store.clients.forEach(c => (c.goals || []).forEach(g => {
+    if (!g.achievedAt && goalProgress(c, g).reached) { g.achievedAt = today(); msgs.push(`🎯 Goal reached! ${c.name.split(' ')[0]}: ${goalTitle(g)} ${fmtVal(g.target)} ${goalUnit(g)}`.trim()); }
+  }));
+  return msgs;
+}
+const activeGoal = c => (c.goals || []).find(g => !g.achievedAt);
+
 // ---------- Packages & payments ----------
 const currency = () => Store.settings.currency || '£';
 function money(n) {
@@ -274,7 +315,7 @@ function afterRender(root) {
     requestAnimationFrame(step);
   });
   // Progress bars
-  requestAnimationFrame(() => $$('.bar > i[data-w]', root).forEach(b => (b.style.width = b.dataset.w)));
+  requestAnimationFrame(() => $$('.bar > i[data-w], .goal-bar > i[data-w], .mini-bar > i[data-w]', root).forEach(b => (b.style.width = b.dataset.w)));
   // Photos stored in the cloud
   Cloud.resolveImages(root);
   // Tabs + chart
@@ -432,6 +473,7 @@ function clientListHTML() {
       <div class="grow">
         <div class="title">${esc(c.name)}</div>
         <div class="goal">${icon('target')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.goal || 'No goal set')}</span></div>
+        ${(() => { const g = activeGoal(c); if (!g) return ''; const p = goalProgress(c, g); return `<div class="mini-goal"><div class="mini-bar"><i data-w="${p.pct}%"></i></div><span>${esc(goalTitle(g))} ${Math.round(p.pct)}%</span></div>`; })()}
         <div class="meta">
           ${ns ? `<span class="chip accent">${icon('clock')}${relDay(ns.date) === 'Today' ? 'Today' : fmtDay(ns.date)} ${ns.time}</span>` : ''}
           ${last ? `<span class="chip">Last: ${relDay(last.date)}</span>` : '<span class="chip">No workouts yet</span>'}
@@ -473,11 +515,35 @@ function pageClient(c) {
     <div class="card"><div class="value">${c.workouts.length}</div><div class="label">Workouts</div></div>
     <div class="card"><div class="value" style="font-size:17px;line-height:1.6">${ns ? `${relDay(ns.date) === 'Today' ? 'Today' : fmtDay(ns.date).split(',')[0]}` : '–'}</div><div class="label">${ns ? `Next session ${ns.time}` : 'No session booked'}</div></div>
   </div>
+  ${goalsSection(c)}
   <div class="tabs"><div class="tabs-inner" id="tabs">
     <span class="tab-indicator"></span>
     ${TABS.map(([k, l]) => `<button class="tab ${ui.clientTab === k ? 'active' : ''}" data-action="tab" data-tab="${k}">${l}</button>`).join('')}
   </div></div>
   <div id="tabPanel" class="tab-panel">${tabHTML(c)}</div>`;
+}
+
+function goalsSection(c) {
+  const goals = [...(c.goals || [])].sort((a, b) => (a.achievedAt ? 1 : 0) - (b.achievedAt ? 1 : 0));
+  if (!goals.length) return `
+    <button class="card goal-empty" data-action="add-goal" data-id="${c.id}">${icon('target')}<span><b>Set a measurable goal</b>Progress updates by itself from measurements and lifts</span>${icon('plus')}</button>`;
+  return `
+  <div class="section-title" style="margin-top:0">Goals <button class="link" data-action="add-goal" data-id="${c.id}">${icon('plus', 'link-icon')}Add</button></div>
+  <div class="grid grid-md-2 goals">${goals.map(g => goalCard(c, g)).join('')}</div>`;
+}
+function goalCard(c, g) {
+  const p = goalProgress(c, g), u = goalUnit(g);
+  const daysLeft = g.deadline ? Math.round((toDate(g.deadline) - toDate(today())) / 86400000) : null;
+  const status = g.achievedAt ? `<span class="chip accent">🎯 Achieved ${fmtShort(g.achievedAt)}</span>`
+    : p.cur == null ? `<span class="muted small">${g.type === 'lift' ? `Log ${esc(g.exercise)} to start tracking` : 'Add a measurement to start tracking'}</span>`
+    : `<span class="muted small"><b class="goal-left">${fmtVal(p.left)} ${u}</b> to go${daysLeft != null ? ` · ${daysLeft >= 0 ? `${daysLeft < 14 ? daysLeft + ' days' : Math.round(daysLeft / 7) + ' weeks'} left` : '<span class="neg">past target date</span>'}` : ''}</span>`;
+  return `
+  <button class="card goal-card ${g.achievedAt ? 'achieved' : ''}" data-action="edit-goal" data-id="${g.id}">
+    <div class="goal-top"><b>${esc(goalTitle(g))}</b><span class="goal-pct">${Math.round(p.pct)}%</span></div>
+    <div class="goal-vals"><span>${fmtVal(g.start)}</span><span class="goal-now">${p.cur == null ? '' : `Now ${fmtVal(p.cur)} ${u}`}</span><span>${fmtVal(g.target)} ${u}</span></div>
+    <div class="goal-bar"><i data-w="${p.pct}%"></i>${[25, 50, 75].map(m => `<em class="${p.pct >= m ? 'hit' : ''}" style="left:${m}%"></em>`).join('')}</div>
+    <div class="goal-status">${status}</div>
+  </button>`;
 }
 
 function tabHTML(c) {
@@ -1170,6 +1236,8 @@ function confirmSheet(title, message, label, onYes) {
 function save(mutate, msg) {
   Store.commit(mutate);
   if (msg) toast(msg);
+  const won = checkGoals();
+  if (won.length) { Store.save(); setTimeout(() => celebrate(won.join(' · ')), 1800); }
   return true;
 }
 
@@ -1435,6 +1503,75 @@ function habitForm(c, h) {
       refresh();
     },
   });
+}
+
+function goalForm(c, g) {
+  const editing = !!g;
+  g = g || { type: 'weight', metric: 'waist', exercise: '', title: '', unit: '', start: null, target: null, deadline: '' };
+  openSheet({
+    title: editing ? 'Edit goal' : 'New goal',
+    html: `<form id="goalForm">
+      ${exerciseDatalist()}
+      <div class="field"><label>What are you tracking?</label>
+        <div class="seg seg-block goal-types">${GOAL_TYPES.map(([k, l]) => `<label><input type="radio" name="type" value="${k}" ${g.type === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+      <div class="field" data-for="measure"><label>Measurement</label><select name="metric">${MEASUREMENTS.filter(m => !['weight', 'bodyFat'].includes(m.key)).map(m => `<option value="${m.key}" ${g.metric === m.key ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
+      <div class="field" data-for="lift"><label>Exercise</label><input name="exercise" list="exerciseList" value="${esc(g.exercise)}" placeholder="e.g. Deadlift"></div>
+      <div class="field" data-for="custom"><label>Goal</label><input name="title" value="${esc(g.type === 'custom' ? g.title : '')}" placeholder="e.g. Long run distance"></div>
+      <div class="field-row">
+        <div class="field"><label>Start</label><input name="start" type="number" step="any" inputmode="decimal" value="${g.start ?? ''}" required></div>
+        <div class="field"><label>Target</label><input name="target" type="number" step="any" inputmode="decimal" value="${g.target ?? ''}" required></div>
+      </div>
+      <div class="field-row">
+        <div class="field" data-for="custom"><label>Now</label><input name="current" type="number" step="any" inputmode="decimal" value="${g.current ?? ''}"></div>
+        <div class="field" data-for="custom"><label>Unit</label><input name="unit" value="${esc(g.unit)}" placeholder="e.g. km, reps, mins"></div>
+      </div>
+      <div class="field"><label>Target date (optional)</label><input name="deadline" type="date" value="${g.deadline || ''}"></div>
+      <p class="muted small goal-hint" style="margin-top:-4px"></p>
+      ${editing && g.achievedAt ? `<label class="check-field"><input type="checkbox" name="keepAchieved" checked><span>Achieved ${fmtShort(g.achievedAt)} (untick to track it again)</span></label>` : ''}
+      <div class="sheet-actions">
+        ${editing ? `<button type="button" class="btn btn-danger" style="flex:0 0 auto" data-action="delete-goal" data-id="${g.id}" aria-label="Delete goal">${icon('trash')}</button>` : ''}
+        <button class="btn btn-primary" type="submit">${icon('check')}${editing ? 'Save goal' : 'Add goal'}</button>
+      </div>
+    </form>`,
+    onSubmit: d => {
+      const data = { type: d.type, start: num(d.start), target: num(d.target), deadline: d.deadline || null };
+      if (data.start == null || data.target == null) { toast('Enter a start and a target', true); return false; }
+      if (data.start === data.target) { toast('The target must differ from the start', true); return false; }
+      if (d.type === 'measure') data.metric = d.metric;
+      if (d.type === 'lift') { data.exercise = d.exercise.trim(); if (!data.exercise) { toast('Choose an exercise', true); return false; } }
+      if (d.type === 'custom') {
+        Object.assign(data, { title: d.title.trim(), unit: d.unit.trim(), current: num(d.current) });
+        if (!data.title) { toast('Name the goal', true); return false; }
+      } else data.title = '';
+      save(() => {
+        const cl = Store.client(c.id);
+        if (editing) {
+          const goal = cl.goals.find(x => x.id === g.id);
+          const changed = ['type', 'metric', 'exercise', 'target'].some(k => (goal[k] ?? null) !== (data[k] ?? null));
+          Object.assign(goal, data);
+          if (changed || (goal.achievedAt && !d.keepAchieved)) goal.achievedAt = null;
+        } else (cl.goals ||= []).push({ id: uid(), achievedAt: null, ...data });
+      }, editing ? 'Goal saved' : 'Goal added');
+      refresh();
+    },
+  });
+  // Show the fields for the chosen type, and prefill Start with the latest value
+  const form = $('#goalForm');
+  let startTyped = editing;
+  form.elements.start.addEventListener('input', () => { startTyped = true; });
+  const sync = e => {
+    if (e && !['type', 'metric', 'exercise'].includes(e.target.name)) return;
+    const t = form.elements.type.value;
+    $$('[data-for]', form).forEach(el => (el.hidden = el.dataset.for !== t));
+    const now = t === 'custom' ? null : goalCurrent(c, { type: t, metric: form.elements.metric.value, exercise: form.elements.exercise.value });
+    $('.goal-hint', form).textContent = t === 'custom' ? 'Update “Now” whenever they make progress.'
+      : now != null ? `Latest: ${fmtVal(now)} ${goalUnit({ type: t })}. Progress updates automatically.`
+      : t === 'lift' ? 'Progress updates from the heaviest weight they log for this exercise.' : 'Progress updates from their measurements on the Progress tab.';
+    if (!startTyped && now != null) form.elements.start.value = now;
+  };
+  form.addEventListener('change', sync);
+  form.addEventListener('input', e => { if (e.target.name === 'exercise') sync(); });
+  sync();
 }
 
 function photoForm(c) {
@@ -1739,6 +1876,7 @@ function quickAdd() {
       ${clientId ? opt('add-weekly', 'smile', 'Weekly check-in', 'Energy, sleep, mood & wins') : ''}
       ${clientId ? opt('add-checkin', 'scale', 'Add measurements', 'Weight, body fat & sizes') : ''}
       ${clientId ? opt('add-habit', 'flame', 'Add habit', 'A daily habit to track') : ''}
+      ${clientId ? opt('add-goal', 'target', 'Add goal', 'A target with a progress bar') : ''}
       ${clientId ? opt('add-photo', 'camera', 'Progress photo', 'Upload a new picture') : ''}
       ${clientId ? opt('add-payment', 'wallet', 'Record payment', 'Money received from this client') : ''}
     </div>`,
@@ -1829,6 +1967,12 @@ const actions = {
   'edit-weekly': el => { const c = currentClient(); weeklyForm(c, c.checkins.find(x => x.id === el.dataset.id)); },
   'delete-weekly': el => confirmSheet('Delete check-in?', 'This weekly check-in will be removed.', 'Delete', () => {
     save(() => { const c = currentClient(); c.checkins = c.checkins.filter(x => x.id !== el.dataset.id); }, 'Check-in deleted');
+    refresh();
+  }),
+  'add-goal': el => goalForm(Store.client(el.dataset.id || route().id)),
+  'edit-goal': el => { const c = currentClient(); goalForm(c, c.goals.find(g => g.id === el.dataset.id)); },
+  'delete-goal': el => confirmSheet('Delete goal?', 'This goal will be removed.', 'Delete', () => {
+    save(() => { const c = currentClient(); c.goals = c.goals.filter(g => g.id !== el.dataset.id); }, 'Goal deleted');
     refresh();
   }),
   'add-habit': el => habitForm(Store.client(el.dataset.id || route().id)),

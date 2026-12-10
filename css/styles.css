@@ -641,3 +641,37 @@ img[data-path] { animation: fadeIn .4s ease both; }
 .avatar.xs { width: 30px; height: 30px; border-radius: 10px; font-size: 11px; }
 .warn-text { color: #ffb84d; }
 @media (prefers-reduced-motion: reduce) { .bar-fill { animation: none; } }
+
+/* ---------- Goals ---------- */
+.goals { gap: 10px; margin-bottom: 20px; }
+.goal-card { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; padding: 14px 16px; min-width: 0; transition: border-color .2s; }
+.goal-card:hover { border-color: #34343f; }
+.goal-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.goal-top b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-pct { font-weight: 900; font-size: 18px; color: var(--accent); }
+.goal-card.achieved .goal-pct { color: var(--muted); }
+.goal-vals { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-weight: 600; margin: 6px 0 6px; }
+.goal-now { color: var(--text); font-weight: 800; }
+.goal-bar { position: relative; height: 10px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.goal-bar > i { display: block; height: 100%; border-radius: 99px; background: var(--accent); width: 0; transition: width 1s var(--ease); }
+.goal-bar em { position: absolute; top: 2px; bottom: 2px; width: 2px; margin-left: -1px; background: var(--surface); opacity: .9; }
+.goal-bar em.hit { background: rgba(10, 10, 12, .45); }
+.goal-card.achieved .goal-bar > i { background: var(--faint); }
+.goal-status { margin-top: 8px; min-height: 20px; }
+.goal-left { color: var(--text); }
+.goal-empty { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; font: inherit; color: var(--muted); cursor: pointer; border-style: dashed; margin-bottom: 20px; padding: 14px 16px; }
+.goal-empty > .i:first-child { color: var(--accent); }
+.goal-empty span { flex: 1; display: flex; flex-direction: column; font-size: 13px; }
+.goal-empty b { color: var(--text); font-size: 15px; }
+.goal-empty:hover { border-color: var(--accent); }
+.goal-types { gap: 2px; }
+.goal-types label { flex: 1; cursor: pointer; }
+.goal-types input { position: absolute; opacity: 0; pointer-events: none; }
+.goal-types span { display: block; text-align: center; padding: 8px 2px; border-radius: 9px; font-weight: 800; font-size: 13px; color: var(--muted); transition: all .2s; white-space: nowrap; }
+.goal-types input:checked + span { background: var(--accent); color: var(--accent-ink); }
+.goal-types input:focus-visible + span { box-shadow: 0 0 0 3px var(--accent-soft); }
+.mini-goal { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.mini-goal span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-bar { width: 70px; flex: none; height: 6px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.mini-bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width 1s var(--ease); }
+[data-for][hidden] { display: none !important; }
