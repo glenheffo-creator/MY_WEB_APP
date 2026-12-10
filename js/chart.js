@@ -84,3 +84,57 @@ function renderLineChart(el, points, { unit = '', decimals = 1, emptyText = 'Add
   svg.addEventListener('pointerdown', e => show(e.clientX));
   svg.addEventListener('pointerleave', hide);
 }
+
+// Single-series bar chart: thin rounded bars on a baseline, recessive grid,
+// the highlighted bar labelled directly, and a tooltip on hover or tap.
+function renderBarChart(el, bars, { fmt = v => String(v), label = 'Bar chart' } = {}) {
+  if (!el) return;
+  const W = Math.max(280, el.clientWidth || 600);
+  const H = Math.min(240, Math.max(180, W * 0.4));
+  const pad = { t: 30, r: 8, b: 28, l: 8 };
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const max = Math.max(...bars.map(b => b.value), 0) || 1;
+  const slot = iw / bars.length;
+  const bw = Math.max(10, Math.min(44, slot * 0.56));
+  const y = v => pad.t + ih - (v / max) * ih;
+  const r = 4;
+  const barPath = (x, top, w, base) => {
+    const h = base - top;
+    if (h <= 0) return '';
+    const rr = Math.min(r, h, w / 2);
+    return `M${x},${base} V${top + rr} Q${x},${top} ${x + rr},${top} H${x + w - rr} Q${x + w},${top} ${x + w},${top + rr} V${base} Z`;
+  };
+  const base = pad.t + ih;
+  el.innerHTML = `
+  <svg class="chart bar-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${label}">
+    ${[0.5, 1].map(f => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(max * f)}" y2="${y(max * f)}" class="chart-grid"/>
+      <text x="${pad.l}" y="${y(max * f) - 5}" class="chart-axis">${fmt(Math.round(max * f))}</text>`).join('')}
+    <line x1="${pad.l}" x2="${W - pad.r}" y1="${base}" y2="${base}" class="chart-base"/>
+    ${bars.map((b, i) => {
+      const cx = pad.l + slot * i + slot / 2, x = cx - bw / 2;
+      return `<g class="bar ${b.active ? 'active' : ''}" data-i="${i}">
+        <rect x="${pad.l + slot * i}" y="${pad.t}" width="${slot}" height="${ih}" fill="transparent"/>
+        <path d="${barPath(x, y(b.value), bw, base)}" class="bar-fill" style="animation-delay:${i * 60}ms"/>
+        ${b.active ? `<text x="${cx}" y="${y(b.value) - 8}" text-anchor="middle" class="bar-value">${fmt(b.value)}</text>` : ''}
+        <text x="${cx}" y="${H - 8}" text-anchor="middle" class="chart-axis ${b.active ? 'on' : ''}">${b.label}</text>
+      </g>`;
+    }).join('')}
+  </svg>
+  <div class="chart-tip" style="opacity:0"></div>`;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.chart-tip');
+  const show = g => {
+    const i = +g.dataset.i, b = bars[i], rect = svg.getBoundingClientRect();
+    const cx = pad.l + slot * i + slot / 2;
+    tip.innerHTML = `<b>${fmt(b.value)}</b><span>${b.title || b.label}</span>`;
+    tip.style.opacity = 1;
+    tip.style.left = Math.min(Math.max((cx / W) * rect.width, 50), rect.width - 50) + 'px';
+    tip.style.top = ((y(b.value) / H) * rect.height - 10) + 'px';
+    svg.querySelectorAll('.bar').forEach(x => x.classList.toggle('hover', x === g));
+  };
+  const hide = () => { tip.style.opacity = 0; svg.querySelectorAll('.bar').forEach(x => x.classList.remove('hover')); };
+  svg.querySelectorAll('.bar').forEach(g => {
+    g.addEventListener('pointerenter', () => show(g));
+    g.addEventListener('pointerdown', () => show(g));
+  });
+  svg.addEventListener('pointerleave', hide);
+}

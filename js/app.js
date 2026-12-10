@@ -19,6 +19,7 @@ const ui = {
   libTab: 'templates',
   libSearch: '',
   libCat: 'All',
+  bizMonth: today().slice(0, 7),
   search: '',
   navigated: false,
 };
@@ -233,7 +234,7 @@ function render({ scroll = true, quiet = false } = {}) {
   if (!Store.state) return; // not signed in yet
   const { page, id } = route();
   const view = $('#view');
-  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : page === 'library' && !matchMedia('(min-width: 900px)').matches ? 'settings' : page)));
+  $$('.nav-item').forEach(a => a.classList.toggle('active', a.dataset.route === (page === 'client' ? 'clients' : matchMedia('(min-width: 900px)').matches ? page : page === 'library' ? 'settings' : page === 'business' ? 'home' : page)));
 
   let html;
   switch (page) {
@@ -248,6 +249,7 @@ function render({ scroll = true, quiet = false } = {}) {
     case 'schedule': html = pageSchedule(); break;
     case 'settings': html = pageSettings(); break;
     case 'library': html = pageLibrary(); break;
+    case 'business': html = pageBusiness(); break;
     default: html = pageHome();
   }
 
@@ -279,6 +281,7 @@ function afterRender(root) {
   moveTabIndicator();
   drawChart();
   drawWellChart();
+  drawRevenueChart();
 }
 
 window.addEventListener('hashchange', () => { ui.navigated = true; closeSheet(); render(); });
@@ -324,6 +327,7 @@ function pageHome() {
     ${stat('bolt', vol, `Volume lifted (${unit()})`, 3)}
   </div>
 
+  ${homeBusinessCard()}
   ${homeReminders()}
   ${homePRs()}
 
@@ -347,6 +351,19 @@ function pageHome() {
       </div>
     </div>
   </div>`;
+}
+
+function homeBusinessCard() {
+  const m = monthStats(today().slice(0, 7));
+  return `
+  <a class="card biz-card" href="#/business">
+    <div class="biz-card-head"><span>${icon('chart')}Business this month</span><span class="chev">${icon('chevron')}</span></div>
+    <div class="biz-card-stats">
+      <div><b>${money(m.revenue)}</b><span>Received</span></div>
+      <div><b>${m.sessions}</b><span>Sessions done</span></div>
+      <div><b class="${m.owedNow > 0 ? 'neg' : ''}">${money(m.owedNow)}</b><span>Owed to you</span></div>
+    </div>
+  </a>`;
 }
 
 function homeReminders() {
@@ -617,7 +634,7 @@ function drawWellChart() {
   renderLineChart(el, pts.map(p => ({ ...p, value: +p.value.toFixed(1) })), { unit: '/ 5', emptyText: 'Add two check-ins to see a trend.', min: 1, max: 5 });
 }
 let resizeTimer;
-window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawChart(); drawWellChart(); moveTabIndicator(); }, 150); });
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { drawChart(); drawWellChart(); drawRevenueChart(); moveTabIndicator(); }, 150); });
 
 // --- Photos tab
 function photosTab(c) {
@@ -845,6 +862,86 @@ function pageSchedule() {
   <div class="list stagger">
     ${list.length ? list.map((s, i) => sessionRow(s, i, true)).join('') : empty('calendar', 'No sessions', `<div style="margin-top:12px"><button class="btn btn-secondary btn-sm" data-action="add-session" data-day="${sel}">${icon('plus')}Book a session</button></div>`)}
   </div>`;
+}
+
+// ---------- Business dashboard ----------
+const monthOf = iso => iso.slice(0, 7);
+function shiftMonth(ym, n) { const d = new Date(ym + '-15T12:00:00'); d.setMonth(d.getMonth() + n); return isoDate(d).slice(0, 7); }
+const monthName = (ym, opts = { month: 'long', year: 'numeric' }) => new Date(ym + '-15T12:00:00').toLocaleDateString(undefined, opts);
+function lastActivity(c) {
+  const dates = [...c.workouts.map(w => w.date), ...Store.sessions.filter(s => s.clientId === c.id && s.done).map(s => s.date)].filter(d => d <= today());
+  return dates.sort().pop() || null;
+}
+function monthStats(ym) {
+  let revenue = 0, sold = 0;
+  Store.clients.forEach(c => {
+    (c.payments || []).forEach(p => { if (monthOf(p.date) === ym) revenue += +p.amount || 0; });
+    (c.packages || []).forEach(p => { if (monthOf(p.date) === ym) sold += +p.price || 0; });
+  });
+  const inMonth = Store.sessions.filter(s => monthOf(s.date) === ym && Store.client(s.clientId));
+  const sessions = inMonth.filter(s => s.done).length;
+  const booked = inMonth.length;
+  const newClients = Store.clients.filter(c => c.startDate && monthOf(c.startDate) === ym).length;
+  const owedNow = Store.clients.reduce((t, c) => t + Math.max(0, billing(c).owed), 0);
+  return { revenue, sold, sessions, booked, newClients, owedNow };
+}
+
+function pageBusiness() {
+  const ym = ui.bizMonth, cur = today().slice(0, 7);
+  const m = monthStats(ym), prev = monthStats(shiftMonth(ym, -1));
+  const t = today();
+  const active = Store.clients.filter(c => { const a = lastActivity(c); return a && a >= addDays(t, -30); }).length;
+  const owing = Store.clients.map(c => ({ c, b: billing(c) })).filter(x => x.b.owed > 0).sort((a, b) => b.b.owed - a.b.owed);
+  const low = Store.clients.map(c => ({ c, b: billing(c) })).filter(x => x.b.active && x.b.left <= 2).sort((a, b) => a.b.left - b.b.left);
+  const due = Store.clients.filter(c => checkinStatus(c).due);
+  const quiet = Store.clients.map(c => ({ c, last: lastActivity(c) }))
+    .filter(x => (x.last ? x.last < addDays(t, -14) : (x.c.startDate || t) < addDays(t, -14))).sort((a, b) => (a.last || '').localeCompare(b.last || ''));
+  const delta = (a, b, fmt) => {
+    if (!b && !a) return '<span class="muted">No change</span>';
+    const d = a - b;
+    return d === 0 ? '<span class="muted">Same as last month</span>' : `<span class="${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '▲' : '▼'} ${fmt(Math.abs(d))}</span> <span class="muted">vs last month</span>`;
+  };
+  const tile = (ic, value, label, sub, i) => `<div class="card stat" style="--i:${i}"><div class="stat-icon">${icon(ic)}</div><div class="value">${value}</div><div class="label">${label}</div>${sub ? `<div class="stat-sub">${sub}</div>` : ''}</div>`;
+  const listCard = (ic, title, items, emptyText) => `
+    <div class="card biz-list">
+      <div class="biz-list-head">${icon(ic)}${title}<span class="muted small">${items.length}</span></div>
+      ${items.length ? items.slice(0, 6).join('') : `<p class="muted small" style="margin:6px 0 2px">${emptyText}</p>`}
+      ${items.length > 6 ? `<p class="muted small" style="margin:8px 0 0">and ${items.length - 6} more</p>` : ''}
+    </div>`;
+  const line = (c, right, tab) => `<a class="biz-line" href="#/client/${c.id}" data-action="open-client-tab" data-id="${c.id}" data-tab="${tab}">${avatar(c, 'xs')}<span class="grow">${esc(c.name)}</span>${right}</a>`;
+  return `
+  <div class="page-head">
+    <div><div class="eyebrow">Business</div><h1 class="page-title">${monthName(ym)}</h1></div>
+    <div class="month-nav">
+      <button class="icon-btn" data-action="biz-month" data-n="-1" aria-label="Previous month">${icon('back')}</button>
+      <button class="icon-btn" data-action="biz-month" data-n="1" aria-label="Next month" ${ym >= cur ? 'disabled' : ''}>${icon('chevron')}</button>
+    </div>
+  </div>
+  <div class="grid grid-4 stagger">
+    ${tile('wallet', money(m.revenue), 'Received', delta(m.revenue, prev.revenue, money), 0)}
+    ${tile('ticket', money(m.sold), 'Packages sold', delta(m.sold, prev.sold, money), 1)}
+    ${tile('calendar', m.sessions, `Sessions done${m.booked > m.sessions && ym === cur ? ` · ${m.booked - m.sessions} still booked` : ''}`, delta(m.sessions, prev.sessions, String), 2)}
+    ${tile('users', active, 'Active clients', `<span class="muted">Trained in the last 30 days${m.newClients ? ` · ${m.newClients} new this month` : ''}</span>`, 3)}
+  </div>
+  <div class="section-title">Money received <span class="muted small">Last 6 months</span></div>
+  <div class="card chart-card"><div class="chart-wrap" id="revChart"></div></div>
+  <div class="section-title">Needs attention</div>
+  <div class="grid grid-md-2 biz-lists">
+    ${listCard('wallet', 'Owe you money', owing.map(x => line(x.c, `<b class="neg">${money(x.b.owed)}</b>`, 'billing')), 'Nobody owes you anything. 🎉')}
+    ${listCard('ticket', 'Low on sessions', low.map(x => line(x.c, `<b class="${x.b.left <= 0 ? 'neg' : 'warn-text'}">${x.b.left <= 0 ? 'None left' : x.b.left + ' left'}</b>`, 'billing')), 'Every client with a package has sessions left.')}
+    ${listCard('smile', 'Check-in due', due.map(c => { const st = checkinStatus(c); return line(c, `<span class="muted small">${st.last ? st.days + ' days ago' : 'Never'}</span>`, 'checkins'); }), 'Everyone has checked in this week.')}
+    ${listCard('alert', 'Gone quiet', quiet.map(x => line(x.c, `<span class="muted small">${x.last ? relDay(x.last) : 'No sessions yet'}</span>`, 'workouts')), 'Everyone has trained in the last 2 weeks.')}
+  </div>
+  <p class="muted small" style="margin-top:18px">“Received” counts payments dated in the month. “Owed to you” is what clients owe right now across all their packages.</p>`;
+}
+
+function drawRevenueChart() {
+  const el = $('#revChart'); if (!el) return;
+  const ym = ui.bizMonth;
+  const bars = Array.from({ length: 6 }, (_, i) => shiftMonth(ym, i - 5)).map(k => ({
+    label: monthName(k, { month: 'short' }), title: monthName(k), value: monthStats(k).revenue, active: k === ym,
+  }));
+  renderBarChart(el, bars, { fmt: money, label: 'Money received per month, last 6 months' });
 }
 
 // ---------- Library: templates & exercises ----------
@@ -1794,6 +1891,8 @@ const actions = {
     refresh();
     $('#dayStrip').scrollLeft = left;
   },
+  'biz-month': el => { ui.bizMonth = shiftMonth(ui.bizMonth, +el.dataset.n); refresh(); },
+  'open-client-tab': el => { ui.lastClientId = el.dataset.id; ui.clientTab = el.dataset.tab; ui.photoSel = []; ui.openWorkouts.clear(); location.hash = `#/client/${el.dataset.id}`; },
   'lib-tab': el => { ui.libTab = el.dataset.tab; refresh(); },
   'lib-cat': el => {
     ui.libCat = el.dataset.cat;

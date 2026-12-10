@@ -251,8 +251,8 @@ function seedData() {
   const pack = (name, sessions, price, dayOffset) => ({ id: uid(), name, sessions, price, date: addDays(t, dayOffset) });
   const pay = (amount, dayOffset, method = 'Card', note = '') => ({ id: uid(), amount, date: addDays(t, dayOffset), method, note });
   Object.assign(clients[0], { packages: [pack('10 sessions', 10, 400, -21)], payments: [pay(400, -21)] });
-  Object.assign(clients[1], { packages: [pack('10 sessions', 10, 400, -30)], payments: [pay(200, -30, 'Bank transfer', 'First half')] });
-  Object.assign(clients[2], { packages: [pack('5 sessions', 5, 225, -14)], payments: [pay(225, -14, 'Cash')] });
+  Object.assign(clients[1], { packages: [pack('10 sessions', 10, 400, -30)], payments: [pay(200, -30, 'Bank transfer', 'First half'), pay(100, -3, 'Bank transfer', 'Second instalment')] });
+  Object.assign(clients[2], { packages: [pack('5 sessions', 5, 225, -6)], payments: [pay(225, -6, 'Cash')] });
   Object.assign(clients[3], { packages: [pack('20 sessions', 20, 720, -60)], payments: [pay(720, -60, 'Bank transfer')] });
   // Example weekly check-ins (Emma has none yet, so hers shows as due)
   const WINS = ['Hit protein target 6 of 7 days', 'New PR in the gym', 'Walked 10k steps every day', 'Slept better this week', 'Meal prepped on Sunday', 'Felt strong in every session'];
